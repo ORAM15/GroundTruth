@@ -47,8 +47,8 @@ CHUNK = EvidenceChunk(
 EVIDENCE = {"doc:v1:chunk:1": CHUNK}
 
 GOOD = (
-    "GroundTruth stores uploaded documents as evidence notes, p.1: "
-    '"GroundTruth stores uploaded documents as evidence." [doc:v1:chunk:1].'
+    "GroundTruth stores uploaded documents as evidence (notes, p.1: "
+    '"GroundTruth stores uploaded documents as evidence." [doc:v1:chunk:1]).'
 )
 
 
@@ -142,7 +142,7 @@ def test_verify_accepts_page_inside_chunk_page_range():
 
 
 def test_verify_rejects_wrong_title():
-    answer = GOOD.replace("evidence notes, p.1:", "evidence field-guide, p.1:")
+    answer = GOOD.replace("(notes, p.1:", "(field-guide, p.1:")
     result = verify_self_contained_citations(answer, EVIDENCE)
     assert not result.ok
     assert "wrong document title" in result.reason
@@ -198,7 +198,7 @@ def test_verify_rejects_answer_with_no_self_contained_citation():
 
 def test_verify_rejects_hallucinated_chunk_id():
     answer = (
-        'Something notes, p.1: "GroundTruth stores uploaded documents as evidence." '
+        'Something (notes, p.1: "GroundTruth stores uploaded documents as evidence." '
         "[zzz:v1:chunk:99]."
     )
     result = verify_self_contained_citations(answer, EVIDENCE)
@@ -210,6 +210,234 @@ def test_bare_chunk_id_gate_still_works_unchanged():
     # Slice 2 keeps GT-3's verify_citations behaviour intact.
     assert verify_citations("Fact [a:chunk:1].", {"a:chunk:1"}).ok
     assert not verify_citations("Fact [zzz:chunk:9].", {"a:chunk:1"}).ok
+
+
+# --------------------------------------------------------------------------
+# Codex review on PR #76: complete-title boundary + bracketed titles
+# --------------------------------------------------------------------------
+
+QUOTE = '"GroundTruth stores uploaded documents as evidence." [doc:v1:chunk:1]'
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # The original flaw: a fabricated longer title ending in the
+        # real title must not pass as verified.
+        f"Fabricated handbook notes, p.1: {QUOTE}.",
+        f"The fabricated notes, p.1: {QUOTE}.",
+        f"My notes, p.1: {QUOTE}.",
+        f"Claim. Fabricated handbook notes, p.1: {QUOTE}.",
+        f"(Fabricated handbook notes, p.1: {QUOTE}).",
+        f"Claim. And fabricated notes, p.1: {QUOTE}.",
+        f"Footnotes, p.1: {QUOTE}.",
+        f"handbook-notes, p.1: {QUOTE}.",
+        f"handbook.notes, p.1: {QUOTE}.",
+        f"handbook/notes, p.1: {QUOTE}.",
+        f"notes appendix, p.1: {QUOTE}.",
+        f"Songs and notes, p.1: {QUOTE}.",
+        # Appositive punctuation binds a fabricated prefix just as
+        # surely as a space does.
+        f"The Fabricated Handbook, notes, p.1: {QUOTE}.",
+        f"The Fabricated Handbook: notes, p.1: {QUOTE}.",
+        f"The Fabricated Handbook — notes, p.1: {QUOTE}.",
+        f"Fabricated handbook, and notes, p.1: {QUOTE}.",
+        f"handbook *notes, p.1: {QUOTE}.",
+        f"Fabricated Handbook\nnotes, p.1: {QUOTE}.",
+    ],
+)
+def test_verify_rejects_fabricated_longer_title(answer):
+    result = verify_self_contained_citations(answer, EVIDENCE)
+    assert not result.ok
+    assert "wrong document title" in result.reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        f"notes, p.1: {QUOTE}.",  # answer start
+        f"Documents are stored. notes, p.1: {QUOTE}.",  # after a sentence
+        f"Based on the evidence: notes, p.1: {QUOTE}.",  # after a colon
+        f"Stored (notes, p.1: {QUOTE}) for checking.",  # mid-sentence
+        f"Claim. And notes, p.1: {QUOTE}.",  # conjunction after boundary
+        f"**notes**, p.1: {QUOTE}.",  # bold-wrapped exact title
+        f"According to notes, p.1: {QUOTE}.",  # exact attribution
+        f"See notes, p.1: {QUOTE}.",
+        f"Source: notes, p.1: {QUOTE}.",  # citation label
+        f"- notes, p.1: {QUOTE}.",  # list marker
+        f"### notes, p.1: {QUOTE}.",  # heading marker
+        f"Notes, p.1: {QUOTE}.",  # sentence-start capitalisation
+    ],
+)
+def test_verify_accepts_complete_title_behind_boundary(answer):
+    assert verify_self_contained_citations(answer, EVIDENCE).ok
+
+
+def test_verify_accepts_second_citation_joined_by_and():
+    second = EvidenceChunk(
+        chunk_id="doc:v1:chunk:2",
+        title="field-guide",
+        page_start=2,
+        page_end=2,
+        text="Each page of text becomes one or more chunks.",
+    )
+    evidence = {**EVIDENCE, "doc:v1:chunk:2": second}
+    answer = (
+        f"Stored (notes, p.1: {QUOTE} and field-guide, p.2: "
+        '"Each page of text becomes one or more chunks." [doc:v1:chunk:2]).'
+    )
+    assert verify_self_contained_citations(answer, evidence).ok
+
+
+def test_verify_rejects_suffix_attack_on_multiword_title():
+    chunk = EvidenceChunk(
+        chunk_id="doc:v1:chunk:3",
+        title="Annual Safety Handbook",
+        page_start=3,
+        page_end=4,
+        text="Inspect ladders before each use.",
+    )
+    evidence = {"doc:v1:chunk:3": chunk}
+    fake = (
+        'Fabricated Annual Safety Handbook, p.3: '
+        '"Inspect ladders before each use." [doc:v1:chunk:3].'
+    )
+    assert not verify_self_contained_citations(fake, evidence).ok
+    real = (
+        'Annual Safety Handbook, p.4: '
+        '"Inspect ladders before each use." [doc:v1:chunk:3].'
+    )
+    assert verify_self_contained_citations(real, evidence).ok
+
+
+BRACKET_CHUNK = EvidenceChunk(
+    chunk_id="doc:v1:chunk:7",
+    title="Report [Final].pdf",
+    page_start=1,
+    page_end=1,
+    text="The budget was KSh 500.",
+)
+BRACKET_EVIDENCE = {"doc:v1:chunk:7": BRACKET_CHUNK}
+BRACKET_GOOD = (
+    'The budget was KSh 500 (Report [Final].pdf, p.1: '
+    '"The budget was KSh 500." [doc:v1:chunk:7]).'
+)
+
+
+def test_verify_accepts_bracketed_title():
+    # "[Final]" is title text, not a chunk marker: no false abstain.
+    result = verify_self_contained_citations(BRACKET_GOOD, BRACKET_EVIDENCE)
+    assert result.ok
+    assert result.cited_ids == ("doc:v1:chunk:7",)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Fake bracketed title: [Draft] is not in the expected title.
+        BRACKET_GOOD.replace("[Final]", "[Draft]"),
+        # Suffix attack on a bracketed title still fails the title check.
+        BRACKET_GOOD.replace("(Report", "(Fabricated Report"),
+        # Genuine bracket, wrong full title.
+        BRACKET_GOOD.replace("[Final].pdf", "[Final] appendix.pdf"),
+        # Bracket exemption must not mask a wrong page.
+        BRACKET_GOOD.replace("p.1:", "p.9:"),
+        # A second [Final] outside the title span is still a marker.
+        BRACKET_GOOD + " See [Final].",
+        # [Final] in earlier prose is not exempt either.
+        "See [Final] first. " + BRACKET_GOOD,
+    ],
+)
+def test_bracket_exemption_does_not_weaken_the_gate(answer):
+    assert not verify_self_contained_citations(answer, BRACKET_EVIDENCE).ok
+
+
+def test_bracket_segment_outside_title_span_still_fails():
+    # Span-scoped, not evidence-global: [Final] borrowed from another
+    # document's title, placed after a good citation, still fails.
+    evidence = {**EVIDENCE, **BRACKET_EVIDENCE}
+    result = verify_self_contained_citations(GOOD + " [Final]", evidence)
+    assert not result.ok
+    assert result.invalid_ids == ("Final",)
+
+
+def test_verify_accepts_bracket_inside_verbatim_quote():
+    chunk = EvidenceChunk(
+        chunk_id="doc:v1:chunk:5",
+        title="Valve Manual",
+        page_start=5,
+        page_end=5,
+        text="The valve stays [closed] during pressure tests.",
+    )
+    answer = (
+        'Valve Manual, p.5: "The valve stays [closed] during pressure '
+        'tests." [doc:v1:chunk:5].'
+    )
+    assert verify_self_contained_citations(answer, {"doc:v1:chunk:5": chunk}).ok
+
+
+def test_unknown_marker_alongside_good_citation_still_fails():
+    result = verify_self_contained_citations(GOOD + " [doc:v1:chunk:99]", EVIDENCE)
+    assert not result.ok
+    assert result.invalid_ids == ("doc:v1:chunk:99",)
+
+
+def test_duplicate_bare_marker_alongside_good_citation_fails():
+    # Every bracket occurrence is accounted for: a repeated bare marker
+    # does not ride along on a verified citation.
+    result = verify_self_contained_citations(GOOD + " [doc:v1:chunk:1]", EVIDENCE)
+    assert not result.ok
+    assert "not self-contained" in result.reason
+
+
+def test_chunk_id_shaped_bracket_in_title_is_never_exempt():
+    chunk = EvidenceChunk(
+        chunk_id="doc:v1:chunk:1",
+        title="Report [doc:v1:chunk:2].pdf",
+        page_start=1,
+        page_end=1,
+        text="The budget was KSh 500.",
+    )
+    answer = (
+        'Report [doc:v1:chunk:2].pdf, p.1: "The budget was KSh 500." '
+        "[doc:v1:chunk:1]."
+    )
+    assert not verify_self_contained_citations(answer, {"doc:v1:chunk:1": chunk}).ok
+
+
+def test_nested_brackets_in_title_are_not_exempt():
+    chunk = EvidenceChunk(
+        chunk_id="doc:v1:chunk:1",
+        title="Report [[Final]].pdf",
+        page_start=1,
+        page_end=1,
+        text="The budget was KSh 500.",
+    )
+    answer = (
+        'Report [[Final]].pdf, p.1: "The budget was KSh 500." '
+        "[doc:v1:chunk:1]."
+    )
+    assert not verify_self_contained_citations(answer, {"doc:v1:chunk:1": chunk}).ok
+
+
+def test_citation_shaped_title_abstains():
+    chunk = EvidenceChunk(
+        chunk_id="doc:v1:chunk:1",
+        title="Guide, p.1: Introduction",
+        page_start=3,
+        page_end=3,
+        text="Alpha beta gamma.",
+    )
+    answer = 'Guide, p.1: Introduction, p.3: "Alpha beta gamma." [doc:v1:chunk:1].'
+    assert not verify_self_contained_citations(answer, {"doc:v1:chunk:1": chunk}).ok
+
+
+def test_curly_quoted_evidence_is_accepted():
+    answer = (
+        "Stored (notes, p.1: “GroundTruth stores uploaded documents as "
+        "evidence.” [doc:v1:chunk:1])."
+    )
+    assert verify_self_contained_citations(answer, EVIDENCE).ok
 
 
 # --------------------------------------------------------------------------
@@ -244,7 +472,7 @@ def test_query_with_wrong_page_in_citation_abstains(client):
 
         chunk_id = re.search(r'<evidence id="([^"]+)"', prompt).group(1)
         return (
-            'GroundTruth stores documents notes, p.9: "GroundTruth stores uploaded '
+            'GroundTruth stores documents (notes, p.9: "GroundTruth stores uploaded '
             f'documents as evidence." [{chunk_id}].'
         )
 

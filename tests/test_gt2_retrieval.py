@@ -99,7 +99,7 @@ def cite_first_block(prompt: str) -> str:
     quote = collapsed if end == -1 else collapsed[: end + 1]
     if page is None:
         return f"Grounded answer citing the evidence [{chunk_id}]."
-    return f"Grounded answer citing the evidence {title}, p.{page}: \"{quote}\" [{chunk_id}]."
+    return f'Grounded answer citing the evidence ({title}, p.{page}: "{quote}" [{chunk_id}]).'
 
 
 class CitingGenerationProvider:

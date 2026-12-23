@@ -195,19 +195,21 @@ def test_scoped_topicless_question_gets_scoped_guidance_only(client):
 def test_scope_ui_markers_exist_in_page_script_and_styles():
     """Structural UI test (same pattern as the other UI tests): the
     scope bar + clear control exist in the page, the script keeps scope
-    state, sends it with the question, and renders the scoped name via
-    textContent only."""
+    state, sends it with the question, and renders the scoped names via
+    textContent only. Issue #70 extended the single-document scope to
+    a ticked set; the markers below are that shape (the single-doc API
+    behaviour above is unchanged)."""
     static_dir = Path(groundtruth.api.__file__).parent / "static"
     html = (static_dir / "index.html").read_text(encoding="utf-8")
     js = (static_dir / "app.js").read_text(encoding="utf-8")
     css = (static_dir / "style.css").read_text(encoding="utf-8")
     for element_id in ("query-scope", "query-scope-text", "clear-scope"):
         assert f'id="{element_id}"' in html, element_id
-    assert "Click a document in the library to scope questions to it." in html
-    assert "let scopedDocument = null" in js
-    assert "function setScope(doc)" in js
+    assert "Tick documents to search only those" in html
+    assert "const selectedDocuments = new Map();" in js
+    assert "function toggleDocumentSelection(doc)" in js
     assert "function clearScope()" in js
-    assert "if (scopedDocument) queryBody.document_id = scopedDocument.document_id;" in js
-    assert 'text.textContent = "Searching only: " + scopedDocument.name;' in js
+    assert "queryBody.document_ids = Array.from(selectedDocuments.keys());" in js
+    assert 'text.textContent = "Searching only: " + names.join(", ");' in js
     assert ".query-scope {" in css
     assert ".doc-card {" in css and "cursor: pointer" in css

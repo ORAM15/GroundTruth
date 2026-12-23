@@ -59,66 +59,151 @@ async function refreshStatus() {
 
 /* ---------------- documents ---------------- */
 
-/* Issue #65: document scope. Clicking a library document scopes
- * subsequent questions to it (the API then retrieves ONLY that
- * document's chunks); clearing restores library-wide search. The scope
- * bar above the composer always names the scoped document, and the
- * scoped name reaches the DOM only via textContent. */
-let scopedDocument = null;
+/* Issues #65/#70: document scope. Ticking library documents scopes
+ * subsequent questions to exactly that set (the API then retrieves
+ * ONLY those documents' chunks and rejects unknown ids); the
+ * all-documents toggle / clear control empties the selection and
+ * restores library-wide search. The scope bar above the composer
+ * always names the current scope, and document names reach the DOM
+ * only via textContent. */
+const selectedDocuments = new Map();
 
-function renderScopeBar() {
-  const bar = $("query-scope");
-  const text = $("query-scope-text");
-  if (scopedDocument) {
-    bar.hidden = false;
-    text.textContent = "Searching only: " + scopedDocument.name;
-  } else {
-    bar.hidden = true;
-    text.textContent = "";
-  }
+function selectedNames() {
+  return Array.from(selectedDocuments.values());
 }
 
-function setScope(doc) {
-  scopedDocument = {
-    document_id: doc.document_id,
-    name: doc.filename || doc.title || doc.document_id,
-  };
+function renderScopeBar() {
+  const names = selectedNames();
+  const text = $("query-scope-text");
+  const clear = $("clear-scope");
+  const toggle = $("all-documents-toggle");
+  const summary = $("scope-summary");
+  if (names.length > 0) {
+    text.textContent = "Searching only: " + names.join(", ");
+    summary.textContent =
+      names.length === 1
+        ? "Searching 1 selected document"
+        : "Searching " + names.length + " selected documents";
+  } else {
+    text.textContent = "Searching: all documents";
+    summary.textContent = "Searching all documents";
+  }
+  clear.hidden = names.length === 0;
+  toggle.setAttribute("aria-pressed", String(names.length === 0));
+  toggle.classList.toggle("scope-toggle-active", names.length === 0);
+}
+
+/* Reflect the selection map onto the rendered cards without
+ * re-rendering the list (which would drop keyboard focus from the
+ * checkbox the user just used). */
+function syncSelectionUI() {
+  document.querySelectorAll(".doc-card").forEach((card) => {
+    const selected = selectedDocuments.has(card.dataset.documentId);
+    card.classList.toggle("doc-card-selected", selected);
+    const checkbox = card.querySelector(".doc-select-checkbox");
+    if (checkbox) checkbox.checked = selected;
+  });
   renderScopeBar();
+}
+
+/* The API accepts at most 100 ids per selection; ticking past that
+ * would build a scope every question rejects, with no way out but
+ * unticking blindly. Refuse the extra tick and say why. */
+const MAX_SELECTED_DOCUMENTS = 100;
+
+function toggleDocumentSelection(doc) {
+  if (selectedDocuments.has(doc.document_id)) {
+    selectedDocuments.delete(doc.document_id);
+  } else if (selectedDocuments.size >= MAX_SELECTED_DOCUMENTS) {
+    syncSelectionUI();
+    $("scope-summary").textContent =
+      "Selection limit reached (" + MAX_SELECTED_DOCUMENTS +
+      " documents) — untick some to add more";
+    return;
+  } else {
+    selectedDocuments.set(
+      doc.document_id,
+      doc.filename || doc.title || doc.document_id
+    );
+  }
+  syncSelectionUI();
 }
 
 function clearScope() {
-  scopedDocument = null;
-  renderScopeBar();
+  selectedDocuments.clear();
+  syncSelectionUI();
 }
 
 function renderDocuments(documents) {
   const list = $("documents-list");
   const empty = $("documents-empty");
   const count = $("library-count");
+  /* A selected document that is no longer listed (deleted, or the
+   * list changed under us) must not stay in the scope silently: the
+   * API would 404 on it, so drop it here and say so via the bar. */
+  const listedIds = new Set(documents.map((doc) => doc.document_id));
+  for (const docId of Array.from(selectedDocuments.keys())) {
+    if (!listedIds.has(docId)) selectedDocuments.delete(docId);
+  }
+  /* Refresh stored names too: a renamed/replaced document must not
+   * keep its old filename in the scope bar while its card shows the
+   * new one. */
+  for (const doc of documents) {
+    if (selectedDocuments.has(doc.document_id)) {
+      selectedDocuments.set(
+        doc.document_id,
+        doc.filename || doc.title || doc.document_id
+      );
+    }
+  }
   clearChildren(list);
   empty.hidden = documents.length > 0;
   count.textContent = String(documents.length);
   for (const doc of documents) {
+    const name = doc.filename || doc.title || doc.document_id;
     const item = makeEl("li", "doc-card");
+    item.dataset.documentId = doc.document_id;
+    if (selectedDocuments.has(doc.document_id)) {
+      item.classList.add("doc-card-selected");
+    }
     item.appendChild(makeEl("span", "doc-badge", "PDF"));
-    const body = makeEl("div");
-    body.appendChild(makeEl("div", "doc-name", doc.filename || doc.title || doc.document_id));
+    const body = makeEl("div", "doc-body");
+    body.appendChild(makeEl("div", "doc-name", name));
     const bits = [];
     if (doc.pages != null) bits.push(doc.pages + (doc.pages === 1 ? " page" : " pages"));
     bits.push(doc.chunk_count + (doc.chunk_count === 1 ? " chunk" : " chunks"));
     if (doc.created_at) bits.push("stored " + new Date(doc.created_at).toLocaleString());
     body.appendChild(makeEl("div", "doc-meta", bits.join(" · ")));
     item.appendChild(body);
+    const side = makeEl("div", "doc-side");
+    /* Issue #70: the selection chip — a real checkbox, so keyboard
+     * and touch users get the same control as mouse users. The name
+     * in the aria-label is set as a property, never as markup. */
+    const chip = makeEl("label", "doc-select-chip");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "doc-select-checkbox";
+    checkbox.checked = selectedDocuments.has(doc.document_id);
+    checkbox.setAttribute("aria-label", "Search in " + name);
+    checkbox.addEventListener("click", (event) => event.stopPropagation());
+    checkbox.addEventListener("change", () => toggleDocumentSelection(doc));
+    chip.appendChild(checkbox);
+    chip.appendChild(makeEl("span", null, "Search"));
+    chip.addEventListener("click", (event) => event.stopPropagation());
+    side.appendChild(chip);
     /* Listed documents are stored by definition: the list endpoint
      * excludes documents still processing or failed, so a row here is
      * a stored document. Live job state shows in the upload activity
      * card, never as a guessed badge on a library row. */
-    item.appendChild(makeEl("span", "doc-status", "Stored"));
-    /* Issue #65: clicking a library document scopes questions to it. */
-    item.title = "Click to scope questions to this document";
-    item.addEventListener("click", () => setScope(doc));
+    side.appendChild(makeEl("span", "doc-status", "Stored"));
+    item.appendChild(side);
+    /* Clicking the card body toggles selection too (#65 behaviour,
+     * extended to a set by #70). */
+    item.title = "Click to select or deselect this document for searching";
+    item.addEventListener("click", () => toggleDocumentSelection(doc));
     list.appendChild(item);
   }
+  renderScopeBar();
 }
 
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -423,6 +508,16 @@ function renderCoverageStrip(coverage) {
   return makeEl("p", "coverage-strip", label + parts.join(" · "));
 }
 
+/* Issue #70: the scope header repeats what was searched at the top
+ * of every turn ("Searched: A, B" / "Searched: all documents"), from
+ * the server's scope object — never from client-side selection state,
+ * so it cannot claim a scope the server did not use. textContent
+ * only, like everything document-derived. */
+function renderScopeHeader(payload) {
+  if (!payload.scope || !payload.scope.label) return null;
+  return makeEl("p", "scope-header", payload.scope.label);
+}
+
 function renderEvidenceInto(section, turnId, evidence) {
   clearChildren(section);
   if (evidence.length === 0) return;
@@ -479,16 +574,23 @@ async function handleAsk(event) {
   input.value = "";
   button.disabled = true;
   try {
-    /* Issue #65: a set scope travels with the question; clearing the
-     * scope restores library-wide search (no document_id sent). */
+    /* Issues #65/#70: a ticked selection travels with the question
+     * as document_ids; an empty selection sends no scope at all,
+     * which is library-wide search. */
     const queryBody = { question: question, top_k: 10 };
-    if (scopedDocument) queryBody.document_id = scopedDocument.document_id;
+    if (selectedDocuments.size > 0) {
+      queryBody.document_ids = Array.from(selectedDocuments.keys());
+    }
     const response = await fetch("/api/v1/query", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(queryBody),
     });
-    if (!response.ok) throw new Error(await readErrorDetail(response));
+    if (!response.ok) {
+      const error = new Error(await readErrorDetail(response));
+      error.status = response.status;
+      throw error;
+    }
     const payload = await response.json();
     clearChildren(body);
     const evidence = payload.evidence || [];
@@ -499,6 +601,8 @@ async function handleAsk(event) {
       // not the order citations happen to appear in the answer.
       const evidenceIndex = new Map(evidence.map((item, i) => [item.chunk_id, i]));
       const answerBox = makeEl("div", "turn-answer");
+      const scopeHeader = renderScopeHeader(payload);
+      if (scopeHeader) answerBox.appendChild(scopeHeader);
       /* Issue #69: a partial answer is labelled as one, in plain
        * words, above the supported part. The not-found part is also
        * labelled inside the answer text itself, so copy-paste keeps
@@ -532,6 +636,8 @@ async function handleAsk(event) {
       // via textContent, so stored titles cannot inject markup; the
       // example buttons only fill the composer, they never ask.
       const guide = makeEl("div", "turn-guidance conversation-empty");
+      const guideScope = renderScopeHeader(payload);
+      if (guideScope) guide.appendChild(guideScope);
       guide.appendChild(makeEl("h3", null, "What is stored, and how to ask"));
       guide.appendChild(makeEl("p", null, payload.message));
       const docs = (payload.guidance && payload.guidance.documents) || [];
@@ -556,6 +662,8 @@ async function handleAsk(event) {
       body.appendChild(guide);
     } else if (payload.decision === "ABSTAIN") {
       const decline = makeEl("div", "turn-decline");
+      const declineScope = renderScopeHeader(payload);
+      if (declineScope) decline.appendChild(declineScope);
       decline.appendChild(makeEl("h3", null, "GroundTruth declined to answer"));
       // The server message is already plain language (see #51): no
       // internal ids reach the user.
@@ -566,7 +674,10 @@ async function handleAsk(event) {
        * fill the composer, they never ask on their own. */
       const info = payload.decline || {};
       const searched = info.documents_in_scope || [];
-      if (searched.length > 0) {
+      /* The scope header above already names the searched set (the
+       * server builds both from the same list); only fall back to
+       * this line for older payloads without a scope object. */
+      if (!declineScope && searched.length > 0) {
         decline.appendChild(makeEl(
           "p",
           "decline-searched",
@@ -614,6 +725,8 @@ async function handleAsk(event) {
       // e.g. EVIDENCE_FOUND without generation: show the message and the
       // evidence below; there is no answer text to present.
       const answerBox = makeEl("div", "turn-answer");
+      const fallbackScope = renderScopeHeader(payload);
+      if (fallbackScope) answerBox.appendChild(fallbackScope);
       answerBox.appendChild(makeEl("p", null, payload.message));
       body.appendChild(answerBox);
     }
@@ -623,6 +736,11 @@ async function handleAsk(event) {
   } catch (err) {
     clearChildren(body);
     body.appendChild(makeEl("div", "turn-error", "The question could not be answered: " + err.message));
+    /* A scope rejection (unknown id / oversized selection) can mean
+     * the selection went stale server-side; refreshing the library
+     * prunes dead ids so the next question is not doomed to repeat
+     * the same error. */
+    if (err.status === 404 || err.status === 422) refreshDocuments();
   } finally {
     button.disabled = false;
   }
@@ -639,6 +757,10 @@ document.addEventListener("DOMContentLoaded", () => {
     $("conversation-empty").hidden = false;
   });
   $("clear-scope").addEventListener("click", clearScope);
+  /* Issue #70: the all-documents toggle is the one control that
+   * clears the whole selection back to library-wide search. */
+  $("all-documents-toggle").addEventListener("click", clearScope);
+  renderScopeBar();
   const dropzone = $("dropzone");
   dropzone.addEventListener("dragover", (event) => {
     event.preventDefault();

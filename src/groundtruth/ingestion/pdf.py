@@ -61,6 +61,11 @@ class PdfLoader:
             if text:
                 blocks.append(ParsedBlock(text=text, page=page_number))
         payload = "\n".join(page_texts)
+        # A blank/whitespace filename stem would make the document
+        # uncitable (citation verification names the title) and its
+        # scope header blank; normalise once, at ingestion, so every
+        # downstream surface sees the same readable title.
+        title = " ".join(title.split()) or "Untitled document"
         return ParsedDocument(
             title=title,
             source_uri=source_uri,

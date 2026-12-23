@@ -86,13 +86,21 @@ def is_topicless_question(question: str) -> bool:
     return normalize_question(question) in _TOPICLESS
 
 
-def guidance_message(document_count: int) -> str:
+def guidance_message(document_count: int, *, scoped: bool = False) -> str:
     """Plain-language guidance: what is stored, and the question shape
-    that works. Contains no summary content and no citations."""
+    that works. Contains no summary content and no citations. Under a
+    scope (issue #70) the count is the selection's, and the wording
+    says so — claiming the whole library holds only the ticked
+    documents would be false."""
     noun = "document" if document_count == 1 else "documents"
+    holds = (
+        f"your selection holds {document_count} stored {noun}"
+        if scoped
+        else f"the library holds {document_count} stored {noun}"
+    )
     return (
-        f"I can't summarize everything at once — the library holds "
-        f"{document_count} stored {noun}. Pick one and a topic, then ask "
+        f"I can't summarize everything at once — {holds}. "
+        f"Pick one and a topic, then ask "
         f"what it says about that topic; the answer will cite the exact "
         f"document and page it came from."
     )

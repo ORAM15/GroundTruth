@@ -31,6 +31,14 @@ from groundtruth.generation import (
     build_grounded_prompt,
     verify_self_contained_citations,
 )
+from groundtruth.generation.declines import (
+    ClosestPassage,
+    build_decline,
+    extract_not_found_parts,
+    redact_internals,
+    sanitize_not_found_labels,
+    split_question_parts,
+)
 from groundtruth.generation.guidance import (
     guidance_examples,
     guidance_message,
@@ -38,6 +46,7 @@ from groundtruth.generation.guidance import (
 )
 from groundtruth.ingestion.pdf import PdfLoader, StructureAwareChunker
 from groundtruth.retrieval import service as retrieval_service
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -123,6 +132,36 @@ class CoverageItem(BaseModel):
     chunk_count: int
 
 
+class ClosestPassageItem(BaseModel):
+    """Issue #69: the closest passage that still was not enough, in
+    plain terms only — title, page, snippet. No chunk id, no score:
+    a decline must not leak internals (GT-51)."""
+
+    title: str
+    page_start: int | None = None
+    page_end: int | None = None
+    snippet: str
+
+
+class DeclineInfo(BaseModel):
+    """Issue #69 structured decline: what was searched, the closest
+    below-bar passage if any, and 2-3 narrower questions to try."""
+
+    documents_in_scope: list[str] = Field(default_factory=list)
+    closest: ClosestPassageItem | None = None
+    suggestions: list[str] = Field(default_factory=list)
+
+
+class PartialInfo(BaseModel):
+    """Issue #69 partial answer: which parts of the question were
+    answered from verified evidence and which were not found in the
+    documents. Part text is the user's own wording (compound split)
+    or the model's validated not-found label (single clause)."""
+
+    answered_parts: list[str] = Field(default_factory=list)
+    not_found_parts: list[str] = Field(default_factory=list)
+
+
 class QueryResponse(BaseModel):
     decision: str
     message: str
@@ -131,6 +170,8 @@ class QueryResponse(BaseModel):
     citations: list[EvidenceItem] = Field(default_factory=list)
     guidance: GuidanceInfo | None = None
     coverage: list[CoverageItem] = Field(default_factory=list)
+    decline: DeclineInfo | None = None
+    partial: PartialInfo | None = None
 
 
 class DocumentListItem(BaseModel):
@@ -433,6 +474,93 @@ def ingestion_status(document_id: str, session_factory: SessionFactoryDep):
 SNIPPET_CHARS = 300
 
 
+def _closest_passage(hit) -> ClosestPassage | None:
+    if hit is None:
+        return None
+    return ClosestPassage(
+        title=hit.title or hit.filename or "Untitled document",
+        page_start=hit.result.chunk.page_start,
+        page_end=hit.result.chunk.page_end,
+        snippet=hit.result.chunk.text[:SNIPPET_CHARS],
+    )
+
+
+def _decline_response(
+    *,
+    question: str,
+    kind: str,
+    searched_titles,
+    closest_hit=None,
+) -> QueryResponse:
+    """Issue #69: every abstention is a structured decline — plain
+    message, documents searched, closest below-bar passage if any,
+    and narrower questions. Built in code; generation is never
+    consulted to explain a decline, so it cannot fabricate."""
+    decline = build_decline(
+        question=question,
+        kind=kind,
+        searched_titles=list(searched_titles),
+        closest=_closest_passage(closest_hit),
+    )
+    return QueryResponse(
+        decision="ABSTAIN",
+        message=decline.message,
+        decline=DeclineInfo(
+            documents_in_scope=list(decline.searched_documents),
+            closest=(
+                ClosestPassageItem(
+                    title=decline.closest.title,
+                    page_start=decline.closest.page_start,
+                    page_end=decline.closest.page_end,
+                    snippet=decline.closest.snippet,
+                )
+                if decline.closest is not None
+                else None
+            ),
+            suggestions=list(decline.suggestions),
+        ),
+    )
+
+
+def _evidence_items(hits) -> list[EvidenceItem]:
+    return [
+        EvidenceItem(
+            chunk_id=hit.result.chunk.chunk_id,
+            document_id=hit.document_id,
+            title=hit.title,
+            filename=hit.filename,
+            page_start=hit.result.chunk.page_start,
+            page_end=hit.result.chunk.page_end,
+            score=hit.result.score,
+            dense_score=hit.dense_score,
+            lexical_rank=hit.result.lexical_rank,
+            dense_rank=hit.result.dense_rank,
+            method=hit.result.method,
+            snippet=hit.result.chunk.text[:SNIPPET_CHARS],
+        )
+        for hit in hits
+    ]
+
+
+def _coverage_items(hits) -> list[CoverageItem]:
+    """Per-document chunk counts over an evidence set (issue #67),
+    recomputed from the hits actually returned so a merged partial
+    answer's strip cannot drift from its evidence."""
+    counts: dict[str, int] = {}
+    titles: dict[str, str | None] = {}
+    for hit in hits:
+        counts[hit.document_id] = counts.get(hit.document_id, 0) + 1
+        titles[hit.document_id] = hit.title
+    return [
+        CoverageItem(
+            document_id=doc_id, title=titles[doc_id], chunk_count=count
+        )
+        for doc_id, count in sorted(
+            counts.items(), key=lambda item: (-item[1], titles[item[0]] or item[0])
+        )
+    ]
+
+
 @app.post("/api/v1/query", response_model=QueryResponse)
 def query(
     request: QueryRequest,
@@ -442,9 +570,10 @@ def query(
 ) -> QueryResponse:
     # Trust behavior: until an evidence store is configured, never fabricate an answer.
     if session_factory is None:
-        return QueryResponse(
-            decision="ABSTAIN",
-            message="No authorized evidence store is configured; GroundTruth will not fabricate an answer.",
+        return _decline_response(
+            question=request.question,
+            kind="not_configured",
+            searched_titles=[],
         )
     # Issue #65: an unknown scope fails loudly before any other path
     # runs — including guidance — so no path can silently answer from
@@ -484,50 +613,97 @@ def query(
             status_code=503,
             detail="Embeddings are not configured: GEMINI_API_KEY is not set.",
         )
-    try:
-        outcome = retrieval_service.search(
-            session_factory,
-            embedding_provider,
-            request.question,
-            top_k=request.top_k,
-            document_id=request.document_id,
-        )
-    except retrieval_service.UnknownDocumentError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except EmbeddingError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    def run_search(text: str, top_k: int):
+        try:
+            return retrieval_service.search(
+                session_factory,
+                embedding_provider,
+                text,
+                top_k=top_k,
+                document_id=request.document_id,
+            )
+        except retrieval_service.UnknownDocumentError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except EmbeddingError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    # Issue #69 partial answers: a visibly compound question is split
+    # in code and each part is retrieved and gated on its own. Only
+    # parts that clear the dense gate are ever sent to generation;
+    # parts that fail are labelled not found by the server, so the
+    # model is never asked to answer what the evidence does not
+    # support. A single-part question takes the original path below
+    # with exactly one search, as before.
+    parts = split_question_parts(request.question)
+    # Bound total evidence: a compound question shares the requested
+    # top_k across its parts instead of multiplying it (and with it
+    # the generation prompt) by the part count.
+    per_part_top_k = max(1, -(-request.top_k // len(parts)))
+    outcomes = [run_search(part, per_part_top_k) for part in parts]
+    searched_titles: list[str] = []
+    for outcome in outcomes:
+        for title in outcome.searched_titles:
+            if title not in searched_titles:
+                searched_titles.append(title)
+    supported = [
+        (part, outcome)
+        for part, outcome in zip(parts, outcomes, strict=True)
+        if outcome.sufficient
+    ]
+    unsupported_parts = [
+        part
+        for part, outcome in zip(parts, outcomes, strict=True)
+        if not outcome.sufficient
+    ]
     # The generation provider is only consulted past this gate: every
     # abstention path above returns without calling it.
-    if not outcome.sufficient:
-        return QueryResponse(decision="ABSTAIN", message=outcome.reason)
+    if not supported:
+        # Closest below-bar passage across the parts: the highest
+        # best-dense score wins; ties keep the earliest part's.
+        closest_outcome = max(
+            outcomes,
+            key=lambda outcome: (
+                outcome.best_dense_score
+                if outcome.best_dense_score is not None
+                else float("-inf")
+            ),
+        )
+        logger.info(
+            "Query abstained (%s): %s", closest_outcome.kind, closest_outcome.reason
+        )
+        return _decline_response(
+            question=request.question,
+            kind=closest_outcome.kind,
+            searched_titles=searched_titles,
+            closest_hit=closest_outcome.closest_hit,
+        )
     if generation_provider is None:
         raise HTTPException(
             status_code=503,
             detail="Answer generation is not configured: GEMINI_API_KEY is not set.",
         )
-    evidence = [
-        EvidenceItem(
-            chunk_id=hit.result.chunk.chunk_id,
-            document_id=hit.document_id,
-            title=hit.title,
-            filename=hit.filename,
-            page_start=hit.result.chunk.page_start,
-            page_end=hit.result.chunk.page_end,
-            score=hit.result.score,
-            dense_score=hit.dense_score,
-            lexical_rank=hit.result.lexical_rank,
-            dense_rank=hit.result.dense_rank,
-            method=hit.result.method,
-            snippet=hit.result.chunk.text[:SNIPPET_CHARS],
-        )
-        for hit in outcome.hits
-    ]
+    # Merge the supported parts' evidence, de-duplicated by chunk, in
+    # part order. For a single-part question this is the outcome's
+    # hit list unchanged.
+    hits = []
+    seen_chunk_ids: set[str] = set()
+    for _part, outcome in supported:
+        for hit in outcome.hits:
+            if hit.result.chunk.chunk_id in seen_chunk_ids:
+                continue
+            seen_chunk_ids.add(hit.result.chunk.chunk_id)
+            hits.append(hit)
+    hits = hits[: request.top_k]
+    evidence = _evidence_items(hits)
     # The prompt is built from the chunks' FULL text — the EvidenceItem
     # snippet is a display truncation and would ground answers in fragments.
     # Issue #68: each evidence block is labelled with its document title
-    # and first page, so the model can cite self-containedly.
+    # and first page, so the model can cite self-containedly. Issue
+    # #69: the prompt asks only the supported parts.
+    prompt_question = " ".join(part for part, _outcome in supported)
     prompt = build_grounded_prompt(
-        request.question,
+        prompt_question,
         [
             EvidencePassage(
                 chunk_id=hit.result.chunk.chunk_id,
@@ -535,20 +711,41 @@ def query(
                 title=hit.title,
                 page=hit.result.chunk.page_start,
             )
-            for hit in outcome.hits
+            for hit in hits
         ],
     )
     try:
-        answer = generation_provider.generate(prompt)
+        draft = generation_provider.generate(prompt)
     except GenerationError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    # Issue #69 single-clause fallback: trailing not-found lines are
+    # peeled off and validated before verification, so the supported
+    # body is verified exactly like a full answer. A malformed
+    # not-found line withholds the whole draft.
+    split = extract_not_found_parts(draft)
+    if not split.valid:
+        logger.warning("Malformed not-found line in draft answer; withholding it.")
+        return _decline_response(
+            question=request.question,
+            kind="verification_failed",
+            searched_titles=searched_titles,
+        )
+    if not split.body:
+        # The model found nothing it could support (not-found lines
+        # only, or an empty draft): an honest structured decline,
+        # never the draft text presented as an answer.
+        return _decline_response(
+            question=request.question,
+            kind="not_found" if split.not_found else "verification_failed",
+            searched_titles=searched_titles,
+        )
     # Trust gate (issue #68): an answer is returned only if every citation
     # it makes is self-contained — Title, p.N: "verbatim quote" [chunk_id]
     # — and the title, page and quote match the retrieved chunk they name.
     # Unverifiable text is never returned as an answer; the query abstains
     # instead.
     verification = verify_self_contained_citations(
-        answer,
+        split.body,
         {
             hit.result.chunk.chunk_id: EvidenceChunk(
                 chunk_id=hit.result.chunk.chunk_id,
@@ -557,34 +754,63 @@ def query(
                 page_end=hit.result.chunk.page_end,
                 text=hit.result.chunk.text,
             )
-            for hit in outcome.hits
+            for hit in hits
         },
     )
     if not verification.ok:
         # GT-51: the detailed reason names internal chunk ids — it is
         # developer detail, so it goes to the server log only. The
-        # user-facing message must be a clean sentence with no ids.
+        # user-facing decline must be plain words with no ids.
         logger.warning("Citation verification failed: %s", verification.reason)
-        return QueryResponse(
-            decision="ABSTAIN",
-            message=(
-                "The draft answer could not be verified against the "
-                "retrieved evidence (citation verification failed), so it "
-                "was withheld rather than shown unverified."
-            ),
+        return _decline_response(
+            question=request.question,
+            kind="verification_failed",
+            searched_titles=searched_titles,
         )
     by_chunk_id = {item.chunk_id: item for item in evidence}
     citations = [by_chunk_id[chunk_id] for chunk_id in verification.cited_ids]
     # Issue #67: the coverage strip travels with the answer — per
     # document chunk counts over the returned evidence set.
-    coverage = [
-        CoverageItem(
-            document_id=entry.document_id,
-            title=entry.title,
-            chunk_count=entry.chunk_count,
+    coverage = _coverage_items(hits)
+    not_found_parts = [redact_internals(part) for part in unsupported_parts]
+    # Model-written labels are constrained to short topics in the
+    # user's own words; anything claim-shaped becomes one generic
+    # label (see sanitize_not_found_labels).
+    not_found_parts.extend(
+        sanitize_not_found_labels(split.not_found, request.question)
+    )
+    deduped: list[str] = []
+    for part in not_found_parts:
+        if part.lower() not in {item.lower() for item in deduped}:
+            deduped.append(part)
+    not_found_parts = deduped[:4]
+    if not_found_parts:
+        # The label travels inside the answer text itself, so a
+        # copy-paste keeps the honest boundary between what was
+        # answered with receipts and what was not found.
+        answer = split.body + "".join(
+            f"\n\nNot found in your documents: {part}"
+            for part in not_found_parts
         )
-        for entry in outcome.coverage
-    ]
+        return QueryResponse(
+            decision="PARTIAL",
+            message=(
+                "Part of your question could be answered from verified "
+                "evidence; the rest was not found in your documents."
+            ),
+            evidence=evidence,
+            answer=answer,
+            citations=citations,
+            coverage=coverage,
+            partial=PartialInfo(
+                answered_parts=(
+                    [redact_internals(part) for part, _outcome in supported]
+                    if unsupported_parts
+                    else ["the supported part of your question"]
+                ),
+                not_found_parts=not_found_parts,
+            ),
+        )
     return QueryResponse(
         decision="ANSWERED",
         message=(
@@ -592,7 +818,7 @@ def query(
             "was verified against the retrieved evidence."
         ),
         evidence=evidence,
-        answer=answer,
+        answer=split.body,
         citations=citations,
         coverage=coverage,
     )

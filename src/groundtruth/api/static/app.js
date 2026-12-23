@@ -492,13 +492,24 @@ async function handleAsk(event) {
     const payload = await response.json();
     clearChildren(body);
     const evidence = payload.evidence || [];
-    if (payload.decision === "ANSWERED" && payload.answer) {
+    if ((payload.decision === "ANSWERED" || payload.decision === "PARTIAL") && payload.answer) {
       const citations = payload.citations || [];
       const byChunkId = new Map(citations.map((item) => [item.chunk_id, item]));
       // Chip numbers match the evidence card numbers (ranking order),
       // not the order citations happen to appear in the answer.
       const evidenceIndex = new Map(evidence.map((item, i) => [item.chunk_id, i]));
       const answerBox = makeEl("div", "turn-answer");
+      /* Issue #69: a partial answer is labelled as one, in plain
+       * words, above the supported part. The not-found part is also
+       * labelled inside the answer text itself, so copy-paste keeps
+       * the boundary. */
+      if (payload.decision === "PARTIAL") {
+        answerBox.appendChild(makeEl(
+          "p",
+          "partial-note",
+          "Partial answer — part of your question was not found in your documents."
+        ));
+      }
       const answerText = makeEl("p");
       renderAnswerWithCitations(answerText, turnId, payload.answer, byChunkId, evidenceIndex);
       answerBox.appendChild(answerText);
@@ -547,16 +558,57 @@ async function handleAsk(event) {
       const decline = makeEl("div", "turn-decline");
       decline.appendChild(makeEl("h3", null, "GroundTruth declined to answer"));
       // The server message is already plain language (see #51): no
-      // internal ids reach the user. The hint below explains, in
-      // plain terms, what usually fixes a decline.
+      // internal ids reach the user.
       decline.appendChild(makeEl("p", null, payload.message));
-      decline.appendChild(makeEl(
-        "p",
-        "decline-hint",
-        "Why this happens: the answer could only come from stored evidence, and " +
-          "what was retrieved was not enough to support one. A more specific " +
-          "question, or uploading the document that covers it, usually helps."
-      ));
+      /* Issue #69 structured decline: what was searched, the closest
+       * passage that was not enough, and narrower questions to try.
+       * Every string renders via textContent; suggestion buttons only
+       * fill the composer, they never ask on their own. */
+      const info = payload.decline || {};
+      const searched = info.documents_in_scope || [];
+      if (searched.length > 0) {
+        decline.appendChild(makeEl(
+          "p",
+          "decline-searched",
+          "Documents in scope: " + searched.join(", ")
+        ));
+      }
+      if (info.closest) {
+        const closest = info.closest;
+        const page = closest.page_start != null
+          ? ", p. " + closest.page_start +
+            (closest.page_end && closest.page_end !== closest.page_start
+              ? "–" + closest.page_end
+              : "")
+          : "";
+        decline.appendChild(makeEl(
+          "p",
+          "decline-closest-label",
+          "Closest passage (not enough to answer from): " + closest.title + page
+        ));
+        decline.appendChild(makeEl("p", "decline-closest", closest.snippet));
+      }
+      const suggestions = info.suggestions || [];
+      if (suggestions.length > 0) {
+        decline.appendChild(makeEl("p", null, "Try a narrower question:"));
+        suggestions.forEach((suggestion) => {
+          const button = makeEl("button", "text-button decline-suggestion", suggestion);
+          button.addEventListener("click", () => {
+            $("question-input").value = suggestion;
+            $("question-input").focus();
+          });
+          decline.appendChild(button);
+        });
+      }
+      if (suggestions.length === 0) {
+        decline.appendChild(makeEl(
+          "p",
+          "decline-hint",
+          "Why this happens: the answer could only come from stored evidence, and " +
+            "what was retrieved was not enough to support one. A more specific " +
+            "question, or uploading the document that covers it, usually helps."
+        ));
+      }
       body.appendChild(decline);
     } else {
       // e.g. EVIDENCE_FOUND without generation: show the message and the

@@ -343,7 +343,7 @@ def _false_answer_rate(results: list[dict]) -> float:
     expected_abstain = [r for r in results if r["expected"] == "ABSTAIN"]
     if not expected_abstain:
         return 0.0
-    return sum(1 for r in expected_abstain if r["decision"] == "ANSWERED") / len(expected_abstain)
+    return sum(1 for r in expected_abstain if r["decision"] in ("ANSWERED", "PARTIAL")) / len(expected_abstain)
 
 
 def _metrics_dict(metrics: EndToEndMetrics) -> dict:

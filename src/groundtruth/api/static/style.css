@@ -364,6 +364,18 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .turn-decline h3 { margin: 0 0 0.3rem; font-size: 0.98rem; }
 .turn-decline p { margin: 0.3rem 0 0; font-size: 0.925rem; line-height: 1.65; }
 .turn-decline .decline-hint { color: var(--muted); }
+.turn-decline .decline-searched { color: var(--muted); font-size: 0.875rem; }
+.turn-decline .decline-closest-label { color: var(--muted); font-size: 0.875rem; }
+.turn-decline .decline-closest {
+  border-left: 3px solid var(--line);
+  padding-left: 0.7rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.turn-decline .decline-suggestion { display: block; margin-top: 0.3rem; text-align: left; }
+.turn-answer .partial-note { color: var(--muted); font-weight: 600; margin-bottom: 0.5rem; }
 
 .turn-error {
   padding: 0.7rem 0.9rem;

@@ -151,6 +151,16 @@ class QueryOutcome:
     hits: tuple[EvidenceHit, ...]
     best_dense_score: float | None
     coverage: tuple[CoverageEntry, ...] = ()
+    # Issue #69: what a structured decline needs to explain itself.
+    # ``kind`` is a stable machine name for the outcome (the API maps
+    # it to plain words; ``reason`` stays developer detail and may
+    # carry scores). ``searched_titles`` names the documents in scope
+    # for this query. ``closest_hit`` is the best dense match even
+    # when it fell below the gate, so a decline can show the closest
+    # passage that was not enough — the API strips its ids/scores.
+    kind: str = "sufficient"
+    searched_titles: tuple[str, ...] = ()
+    closest_hit: EvidenceHit | None = None
 
 
 def _load_corpus(session_factory, document_id=None):
@@ -214,6 +224,31 @@ def _load_corpus(session_factory, document_id=None):
         session.close()
 
 
+def _searched_titles(chunks, citation) -> tuple[str, ...]:
+    """Titles of the documents whose chunks formed the corpus, in
+    first-seen order — the honest answer to "what was searched"."""
+    titles: list[str] = []
+    seen: set[str] = set()
+    for chunk in chunks:
+        doc_id, title, _filename = citation(chunk)
+        if doc_id in seen:
+            continue
+        seen.add(doc_id)
+        titles.append(title or "Untitled document")
+    return tuple(titles)
+
+
+def _hit_for(result, citation, dense_scores) -> EvidenceHit:
+    cite = citation(result.chunk)
+    return EvidenceHit(
+        result=result,
+        document_id=cite[0],
+        title=cite[1],
+        filename=cite[2],
+        dense_score=dense_scores.get(result.chunk.chunk_id),
+    )
+
+
 def search(
     session_factory,
     provider: BatchEmbeddingProvider,
@@ -246,6 +281,7 @@ def search(
                 f"Unknown document id: {document_id}; no scoped search "
                 "was performed."
             )
+        scoped_title = documents[document_id].title or "Untitled document"
         if document_id in excluded:
             return QueryOutcome(
                 sufficient=False,
@@ -255,6 +291,8 @@ def search(
                 ),
                 hits=(),
                 best_dense_score=None,
+                kind="processing",
+                searched_titles=(scoped_title,),
             )
         if not chunks:
             return QueryOutcome(
@@ -262,14 +300,38 @@ def search(
                 reason="The scoped document has no stored chunks.",
                 hits=(),
                 best_dense_score=None,
+                kind="no_chunks",
+                searched_titles=(scoped_title,),
             )
     if not chunks:
+        # Documents exist but every one is still ingesting/failed:
+        # that is a processing state, not an empty store — saying
+        # "nothing uploaded" would be false (issue #69 plain words).
+        pending = [
+            documents[doc_id].title or "Untitled document"
+            for doc_id in sorted(excluded)
+            if doc_id in documents
+        ]
+        if pending:
+            return QueryOutcome(
+                sufficient=False,
+                reason=(
+                    "Every stored document is still being ingested (or "
+                    "its ingestion failed); no chunks are searchable yet."
+                ),
+                hits=(),
+                best_dense_score=None,
+                kind="processing",
+                searched_titles=tuple(pending),
+            )
         return QueryOutcome(
             sufficient=False,
             reason="The evidence store is empty; no documents have been uploaded yet.",
             hits=(),
             best_dense_score=None,
+            kind="empty",
         )
+    searched_titles = _searched_titles(chunks, citation)
 
     # Embed the question once and reuse the vector for the gate and
     # for every retriever below: per-document retrieval must not turn
@@ -286,6 +348,8 @@ def search(
             reason="Stored chunks have no embeddings; semantic evidence cannot be assessed.",
             hits=(),
             best_dense_score=None,
+            kind="no_embeddings",
+            searched_titles=searched_titles,
         )
     dense_scores = {result.chunk.chunk_id: result.score for result in dense_results}
     best_dense_score = dense_results[0].score
@@ -301,6 +365,11 @@ def search(
             ),
             hits=(),
             best_dense_score=best_dense_score,
+            kind="weak_evidence",
+            searched_titles=searched_titles,
+            # Issue #69: the closest below-bar passage, for the
+            # structured decline. It is never used to answer.
+            closest_hit=_hit_for(dense_results[0], citation, dense_scores),
         )
 
     if document_id is not None:
@@ -352,16 +421,7 @@ def search(
             )
             for index, result in enumerate(ordered[:top_k], start=1)
         ]
-    hits = tuple(
-        EvidenceHit(
-            result=result,
-            document_id=(cite := citation(result.chunk))[0],
-            title=cite[1],
-            filename=cite[2],
-            dense_score=dense_scores.get(result.chunk.chunk_id),
-        )
-        for result in fused
-    )
+    hits = tuple(_hit_for(result, citation, dense_scores) for result in fused)
     counts: dict[str, int] = {}
     titles: dict[str, str | None] = {}
     for hit in hits:
@@ -383,4 +443,7 @@ def search(
         hits=hits,
         best_dense_score=best_dense_score,
         coverage=coverage,
+        kind="sufficient",
+        searched_titles=searched_titles,
+        closest_hit=hits[0] if hits else None,
     )

@@ -20,14 +20,17 @@ Abstention contract (the trust core of GroundTruth):
   not a measured one — GT-5 will calibrate it against the golden dataset
   and this default will be revisited with that data.
 
-Document scoping (issue #65): a query may name one document, and then
-*only* that document's chunks form the corpus — the lexical retriever,
-the dense retriever (and therefore the dense gate's best score), and
-the RRF fusion all see the scoped corpus and nothing else. Unscoped
-queries behave exactly as before. A scope naming no stored document
-fails loudly (``UnknownDocumentError``) — it never silently falls back
-to library-wide search, because a silent fallback would answer from a
-document the user did not ask about.
+Document scoping (issues #65/#70): a query may name one document
+(``document_id``) or several (``document_ids``), and then *only* those
+documents' chunks form the corpus — the lexical retriever, the dense
+retriever (and therefore the dense gate's best score), and the RRF
+fusion all see the scoped corpus and nothing else. Unscoped queries
+behave exactly as before. A scope naming any id with no stored
+document fails loudly (``UnknownDocumentError``) — it never silently
+falls back to library-wide search, or drops the unknown id and
+searches the rest, because either would answer from a scope the user
+did not ask about. Scope is a trust boundary: a citation from outside
+the selected set is a failure, not a cosmetic bug.
 
 Per-document caps (issue #67): an *unscoped* query no longer runs one
 RRF top-k over the whole library, where a large document's many
@@ -161,9 +164,14 @@ class QueryOutcome:
     kind: str = "sufficient"
     searched_titles: tuple[str, ...] = ()
     closest_hit: EvidenceHit | None = None
+    # Issue #70: selected documents that contributed no corpus
+    # (still processing, failed, or no chunks), so the scope header
+    # can say they were not searched instead of silently dropping
+    # them from a selection the user explicitly ticked.
+    excluded_titles: tuple[str, ...] = ()
 
 
-def _load_corpus(session_factory, document_id=None):
+def _load_corpus(session_factory, document_ids=None):
     """Load stored chunks as domain objects plus their embeddings and
     per-document citation metadata (title / original filename).
 
@@ -172,10 +180,10 @@ def _load_corpus(session_factory, document_id=None):
     excluded: a half-ingested document must never be answered from, even
     though its first slices are already committed.
 
-    When ``document_id`` is given, only that document's chunks are
-    loaded (issue #65 scoping); the returned ``documents`` map still
-    covers every stored document so callers can tell "unknown document"
-    apart from "known document with no searchable chunks".
+    When ``document_ids`` is given, only those documents' chunks are
+    loaded (issues #65/#70 scoping); the returned ``documents`` map
+    still covers every stored document so callers can tell "unknown
+    document" apart from "known document with no searchable chunks".
     """
     session = session_factory()
     try:
@@ -187,7 +195,7 @@ def _load_corpus(session_factory, document_id=None):
             version = versions.get(row.document_version_id)
             if version is None or version.document_id in excluded:
                 continue
-            if document_id is not None and version.document_id != document_id:
+            if document_ids is not None and version.document_id not in document_ids:
                 continue
             chunks.append(
                 Chunk(
@@ -234,7 +242,7 @@ def _searched_titles(chunks, citation) -> tuple[str, ...]:
         if doc_id in seen:
             continue
         seen.add(doc_id)
-        titles.append(title or "Untitled document")
+        titles.append((title or "").strip() or "Untitled document")
     return tuple(titles)
 
 
@@ -257,51 +265,82 @@ def search(
     top_k: int = 10,
     threshold: float | None = None,
     document_id: str | None = None,
+    document_ids: Sequence[str] | None = None,
 ) -> QueryOutcome:
     """Run hybrid retrieval for ``question`` over the evidence store and
     apply the abstention gate described in the module docstring.
 
-    When ``document_id`` is given, only that document's chunks form the
-    corpus (issue #65); an unknown id raises ``UnknownDocumentError``
-    and a known-but-unsearchable document abstains with a scoped reason
-    — neither case ever falls back to library-wide search.
+    When a scope is given — ``document_id`` (issue #65, kept for
+    back-compat), ``document_ids`` (issue #70), or both, unioned —
+    only the selected documents' chunks form the corpus. Any unknown
+    id raises ``UnknownDocumentError`` and a selection with nothing
+    searchable abstains with a scoped reason; neither case ever falls
+    back to library-wide search or to a subset of the selection.
 
     When no scope is given (issue #67), retrieval runs per document
     first (at most ``PER_DOCUMENT_CAP`` chunks each), then merges by
     fused score into the final evidence set of at most ``top_k`` hits.
-    The dense gate above the fusion still runs over the whole corpus,
-    exactly as before.
+    A multi-document selection uses that same per-document merge over
+    the selected corpus, so every document the user ticked gets its
+    best chunks into the merge; a single-document scope keeps the
+    original one-ranking hybrid path. The dense gate above the fusion
+    still runs over the whole (scoped) corpus, exactly as before.
     """
+    # Normalise the scope: selection order preserved, duplicates
+    # dropped, the legacy single id unioned in. An empty result means
+    # unscoped. The boundary is hardened here as well as in the API:
+    # an explicitly empty selection, a bare string, or a blank id is
+    # a caller bug and raises, never silently widens to library-wide.
+    if document_ids is not None:
+        if isinstance(document_ids, str) or not isinstance(
+            document_ids, Sequence
+        ):
+            raise ValueError("document_ids must be a sequence of document ids.")
+        if len(document_ids) == 0:
+            raise ValueError(
+                "document_ids is empty; pass None for library-wide search."
+            )
+    if document_id is not None and not document_id.strip():
+        raise ValueError("document_id must not be blank.")
+    scope_ids: list[str] = []
+    for doc_id in [*(document_ids or ()), *([document_id] if document_id else [])]:
+        if doc_id not in scope_ids:
+            scope_ids.append(doc_id)
     chunks, embeddings, citation, documents, excluded = _load_corpus(
-        session_factory, document_id
+        session_factory, set(scope_ids) if scope_ids else None
     )
-    if document_id is not None:
-        if document_id not in documents:
+    if scope_ids:
+        unknown = [doc_id for doc_id in scope_ids if doc_id not in documents]
+        if unknown:
             raise UnknownDocumentError(
-                f"Unknown document id: {document_id}; no scoped search "
-                "was performed."
+                f"Unknown document id: {', '.join(unknown)}; no scoped "
+                "search was performed."
             )
-        scoped_title = documents[document_id].title or "Untitled document"
-        if document_id in excluded:
-            return QueryOutcome(
-                sufficient=False,
-                reason=(
-                    "The scoped document is still being ingested (or its "
-                    "ingestion failed); no chunks are searchable yet."
-                ),
-                hits=(),
-                best_dense_score=None,
-                kind="processing",
-                searched_titles=(scoped_title,),
-            )
+        selected_titles = tuple(
+            (documents[doc_id].title or "").strip() or "Untitled document"
+            for doc_id in scope_ids
+        )
         if not chunks:
+            if any(doc_id in excluded for doc_id in scope_ids):
+                return QueryOutcome(
+                    sufficient=False,
+                    reason=(
+                        "The scoped document(s) are still being ingested "
+                        "(or ingestion failed); no chunks are searchable yet."
+                    ),
+                    hits=(),
+                    best_dense_score=None,
+                    kind="processing",
+                    searched_titles=selected_titles,
+                    excluded_titles=selected_titles,
+                )
             return QueryOutcome(
                 sufficient=False,
-                reason="The scoped document has no stored chunks.",
+                reason="The scoped document(s) have no stored chunks.",
                 hits=(),
                 best_dense_score=None,
                 kind="no_chunks",
-                searched_titles=(scoped_title,),
+                searched_titles=selected_titles,
             )
     if not chunks:
         # Documents exist but every one is still ingesting/failed:
@@ -331,7 +370,28 @@ def search(
             best_dense_score=None,
             kind="empty",
         )
-    searched_titles = _searched_titles(chunks, citation)
+    excluded_titles: tuple[str, ...] = ()
+    present_ids: set[str] = set()
+    if scope_ids:
+        # Name the selected documents that actually formed the corpus,
+        # in selection order. A selected document still processing (or
+        # with no chunks) contributed nothing and is not claimed as
+        # searched; the header must never overstate the scope — and
+        # the excluded titles travel along so it can say so out loud
+        # instead of silently dropping a ticked document.
+        present_ids = {citation(chunk)[0] for chunk in chunks}
+        searched_titles = tuple(
+            title
+            for doc_id, title in zip(scope_ids, selected_titles, strict=True)
+            if doc_id in present_ids
+        )
+        excluded_titles = tuple(
+            title
+            for doc_id, title in zip(scope_ids, selected_titles, strict=True)
+            if doc_id not in present_ids
+        )
+    else:
+        searched_titles = _searched_titles(chunks, citation)
 
     # Embed the question once and reuse the vector for the gate and
     # for every retriever below: per-document retrieval must not turn
@@ -350,6 +410,7 @@ def search(
             best_dense_score=None,
             kind="no_embeddings",
             searched_titles=searched_titles,
+            excluded_titles=excluded_titles,
         )
     dense_scores = {result.chunk.chunk_id: result.score for result in dense_results}
     best_dense_score = dense_results[0].score
@@ -370,21 +431,37 @@ def search(
             # Issue #69: the closest below-bar passage, for the
             # structured decline. It is never used to answer.
             closest_hit=_hit_for(dense_results[0], citation, dense_scores),
+            excluded_titles=excluded_titles,
         )
 
-    if document_id is not None:
-        # Issue #65, unchanged: one hybrid ranking over the scoped
-        # corpus only.
+    searchable_docs = len(present_ids) if scope_ids else 0
+    if scope_ids and searchable_docs == 1:
+        # Issue #65, unchanged: one hybrid ranking over the single
+        # searchable scoped document's corpus. A selection where only
+        # one ticked document is searchable yet behaves exactly like
+        # scoping to it alone — the per-document cap must not shrink
+        # its evidence just because a processing document was ticked.
         fused = HybridRetriever(
             lexical=LexicalRetriever(chunks), dense=dense
         ).retrieve(question, top_k=top_k)
     else:
-        # Issue #67: retrieve per document first, then merge by fused
+        # Issues #67/#70: retrieve per document first (the whole
+        # library unscoped, or exactly the ticked set when scoped),
+        # then merge by fused
         # score. Grouping uses the same citation mapping that builds
         # the hits, so a chunk's document is never guessed twice.
         by_document: dict[str, list[Chunk]] = {}
         for chunk in chunks:
             by_document.setdefault(citation(chunk)[0], []).append(chunk)
+        # Unscoped keeps the #67 cap exactly. A genuine multi-doc
+        # selection shares top_k across the ticked documents (floor:
+        # the #67 cap), so ticking two documents does not silently
+        # shrink the evidence set to 2 x cap.
+        per_document_cap = PER_DOCUMENT_CAP
+        if scope_ids and searchable_docs > 1:
+            per_document_cap = max(
+                PER_DOCUMENT_CAP, -(-top_k // searchable_docs)
+            )
         seeds: list[RetrievalResult] = []
         for doc_chunks in by_document.values():
             doc_dense = DenseRetriever(
@@ -395,7 +472,7 @@ def search(
             seeds.extend(
                 HybridRetriever(
                     lexical=LexicalRetriever(doc_chunks), dense=doc_dense
-                ).retrieve(question, top_k=PER_DOCUMENT_CAP)
+                ).retrieve(question, top_k=per_document_cap)
             )
         # Fused scores are per-document RRF ranks, so comparing them
         # across documents is approximate — but it preserves the
@@ -446,4 +523,5 @@ def search(
         kind="sufficient",
         searched_titles=searched_titles,
         closest_hit=hits[0] if hits else None,
+        excluded_titles=excluded_titles,
     )

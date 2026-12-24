@@ -53,7 +53,11 @@
   <!-- Document library: everything stored, with its size and date. -->
   <section class="panel library-panel" aria-labelledby="documents-heading">
     <h2 id="documents-heading">Evidence library</h2>
-    <p class="panel-note">Every document your questions can be answered from.</p>
+    <p class="panel-note">Every document your questions can be answered from. Tick documents to search only those; with none ticked, questions search all documents.</p>
+    <div class="scope-controls">
+      <button type="button" id="all-documents-toggle" class="scope-toggle" aria-pressed="true">All documents</button>
+      <span id="scope-summary" class="scope-summary" aria-live="polite">Searching all documents</span>
+    </div>
     <p id="documents-empty" class="empty-state">No documents stored yet. Upload a PDF to begin.</p>
     <ul id="documents-list" class="documents-list"></ul>
     <p id="documents-error" class="error-line" role="alert" hidden></p>
@@ -66,7 +70,7 @@
       <h2 id="ask-heading">Ask your documents</h2>
       <button type="button" id="clear-conversation" class="text-button">Clear conversation</button>
     </div>
-    <p class="panel-note">Questions search every stored document. Answers name the document and page each claim comes from. Click a document in the library to scope questions to it.</p>
+    <p class="panel-note">Questions search the documents ticked in the library, or every stored document when none are ticked. Answers name the document and page each claim comes from, and repeat which scope was searched.</p>
     <div id="conversation-empty" class="conversation-empty">
       <p><strong>How it works</strong></p>
       <ol>
@@ -77,9 +81,9 @@
       <p class="panel-note">Tip: specific questions work best. “What does the report say about X?” beats “tell me everything”.</p>
     </div>
     <div id="conversation-thread" class="conversation-thread"></div>
-    <div id="query-scope" class="query-scope" hidden>
-      <span id="query-scope-text"></span>
-      <button type="button" id="clear-scope" class="text-button">Clear scope</button>
+    <div id="query-scope" class="query-scope">
+      <span id="query-scope-text" aria-live="polite">Searching: all documents</span>
+      <button type="button" id="clear-scope" class="text-button" hidden>Clear scope</button>
     </div>
     <form id="ask-form" class="composer">
       <label class="visually-hidden" for="question-input">Question</label>

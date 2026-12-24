@@ -138,6 +138,39 @@ def document_exists(session_factory, document_id: str) -> bool:
         session.close()
 
 
+def existing_document_ids(session_factory, document_ids) -> set[str]:
+    """Which of ``document_ids`` have a document row (one query).
+
+    The query endpoint validates a whole multi-document selection
+    (issue #70) with this instead of one session per id."""
+    session = session_factory()
+    try:
+        rows = (
+            session.query(DocumentRow.id)
+            .filter(DocumentRow.id.in_(list(document_ids)))
+            .all()
+        )
+        return {row[0] for row in rows}
+    finally:
+        session.close()
+
+
+def document_titles(session_factory, document_ids) -> dict[str, str]:
+    """Titles by document id, including documents still processing
+    (which ``list_documents`` hides) — guidance under a scope needs
+    to name a ticked-but-unsearchable document, not drop it."""
+    session = session_factory()
+    try:
+        rows = (
+            session.query(DocumentRow.id, DocumentRow.title)
+            .filter(DocumentRow.id.in_(list(document_ids)))
+            .all()
+        )
+        return {row[0]: row[1] for row in rows}
+    finally:
+        session.close()
+
+
 def find_stored_version(session_factory, content_hash: str) -> StoredDocument | None:
     """Return the stored version for ``content_hash``, or ``None``.
 

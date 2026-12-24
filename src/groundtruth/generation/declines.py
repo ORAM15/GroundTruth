@@ -391,7 +391,9 @@ def build_decline(
     message; unknown kinds fall back to the weak-evidence wording,
     which is the honest default for "searched, not enough"."""
     searched_list = [
-        redact_internals(" ".join(title.split())) for title in searched_titles if title
+        (redact_internals(" ".join(title.split())) or "Untitled document")[:120]
+        for title in searched_titles
+        if title
     ]
     if len(searched_list) > 10:
         searched_list = searched_list[:10] + [

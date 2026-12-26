@@ -179,7 +179,7 @@ def test_multi_slice_upload_commits_every_chunk_and_embedding(client):
     assert response.status_code == 202
     body = response.json()
     assert body["status"] == "processing"
-    assert set(body) == {"status", "document_id", "version_id", "filename", "pages", "chunks"}
+    assert set(body) == {"status", "state", "document_id", "version_id", "filename", "pages", "pages_with_text", "chunks"}  # #80 state fields
     assert body["filename"] == "big.pdf"
     assert body["pages"] == 5
     assert body["chunks"] == 250
@@ -225,7 +225,7 @@ def test_failed_slice_leaves_no_partial_document(failing_client):
     document_id = response.json()["document_id"]
     job = _wait_for_job(test_client, document_id)
     assert job["status"] == "failed"
-    assert "injected embedding failure" in (job["error"] or "")
+    assert "injected embedding failure" not in (job["error"] or "")  # #80 plain error only
     assert fake.calls == 2
     # The probe proves slice 1 had genuinely COMMITTED its 100 chunks
     # before slice 2 failed — so the empty store below is the cleanup's

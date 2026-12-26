@@ -191,7 +191,9 @@ def test_interrupted_large_job_recovers_and_reuploads_complete(client, monkeypat
     counts = _row_counts(factory)
     assert counts["chunks"] == 100  # slice 0 committed, then death
     assert counts["embeddings"] == 100
-    assert test_client.get("/api/v1/documents").json() == []
+    # Issue #80: listed labelled processing, never as stored.
+    listed = test_client.get("/api/v1/documents").json()
+    assert [row["status"] for row in listed] == ["processing"]
 
     # Startup recovery: partial rows removed, job failed/retryable.
     assert jobs.recover_stale_processing_jobs(factory) == 1

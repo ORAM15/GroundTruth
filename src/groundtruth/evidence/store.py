@@ -47,13 +47,17 @@ def incomplete_document_ids(session) -> set[str]:
     A document is incomplete when it has a job row in ``processing`` or
     ``failed`` state. Documents with no job row are synchronous ingests,
     complete by definition; ``succeeded`` jobs are complete. Callers use
-    this to hide partial documents from the list and from retrieval —
-    a half-ingested document must never be listed or answered from.
+    this to exclude partial documents from retrieval (the list
+    surfaces them labelled processing/failed, issue #80) —
+    a half-ingested document must never be answered from or presented
+    as stored/searchable.
     """
+    # Anything that is not a succeeded job is incomplete — including
+    # unknown/future statuses, which must never read as stored (#80).
     return {
         row_id
         for (row_id,) in session.query(IngestionJobRow.document_id)
-        .filter(IngestionJobRow.status.in_(["processing", "failed"]))
+        .filter(IngestionJobRow.status != "succeeded")
         .all()
     }
 
@@ -77,7 +81,14 @@ class StoredDocument:
 @dataclass(frozen=True)
 class DocumentSummary:
     """One row of the documents list: enough for a UI to show what has
-    been uploaded without loading chunk content."""
+    been uploaded without loading chunk content.
+
+    ``status`` is the honest ingestion state (issue #80): ``stored``
+    (searchable), ``processing`` (job running, not searchable yet) or
+    ``failed`` (job failed/interrupted, not searchable; re-upload to
+    retry). ``reason`` is a plain-words explanation for non-stored
+    rows — never raw internal error text.
+    """
 
     document_id: str
     title: str
@@ -85,37 +96,168 @@ class DocumentSummary:
     pages: int | None
     chunk_count: int
     created_at: datetime | None
+    status: str = "stored"
+    reason: str | None = None
+    pages_with_text: int | None = None
+    chunks_total: int | None = None
+
+
+# Plain-words list reasons for non-stored documents. Raw job error text
+# can carry provider/parser internals, so the list never echoes it;
+# the ingestion endpoint keeps the detailed error for the uploader's
+# own polling session.
+_PROCESSING_REASON = "Still being processed — not searchable yet."
+_FAILED_REASON = "Processing failed — upload the document again to retry."
+_INTERRUPTED_REASON = "Ingestion was interrupted — upload the document again to retry."
+
+
+def _job_reason(status: str, error: str | None) -> str:
+    if status == "processing":
+        return _PROCESSING_REASON
+    if error and error.startswith("Ingestion was interrupted"):
+        return _INTERRUPTED_REASON
+    return _FAILED_REASON
+
+
+def _meta_str(metadata: dict, key: str) -> str | None:
+    value = metadata.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _meta_int(metadata: dict, key: str) -> int | None:
+    value = metadata.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _filename_title(filename: str | None) -> str:
+    """Display title from an upload filename: basename stem only, so
+    path-shaped names never reach list/scope surfaces (#80)."""
+    from pathlib import Path
+
+    stem = Path(filename or "").stem
+    return " ".join(stem.split()) or "Untitled document"
 
 
 def list_documents(session_factory) -> list[DocumentSummary]:
-    """All stored documents, newest first, with their total chunk count
-    across versions. ``filename``/``pages`` come from the upload metadata
-    recorded at ingest time; documents stored without that metadata (older
-    or programmatic writes) report them as ``None``."""
+    """Every known document, newest first, with its ingestion state.
+
+    Stored documents carry their total chunk count across versions;
+    ``filename``/``pages``/``pages_with_text`` come from the upload
+    metadata recorded at ingest time (older or programmatic writes
+    report them as ``None``). Documents whose ingestion is processing
+    or failed are listed too, labelled as such (issue #80: hiding
+    them was a silent failure) — including job-only rows whose
+    document rows were never created or were cleaned up after a
+    failure. Callers that need only searchable documents must filter
+    on ``status == "stored"``; retrieval excludes incomplete
+    documents structurally regardless of this list.
+    """
     session = session_factory()
     try:
-        excluded = incomplete_document_ids(session)
         chunk_counts = dict(
             session.query(DocumentVersionRow.document_id, func.count(ChunkRow.id))
             .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
             .group_by(DocumentVersionRow.document_id)
             .all()
         )
-        rows_query = session.query(DocumentRow)
-        if excluded:
-            rows_query = rows_query.filter(~DocumentRow.id.in_(excluded))
-        rows = rows_query.order_by(DocumentRow.created_at.desc(), DocumentRow.id).all()
-        return [
-            DocumentSummary(
-                document_id=row.id,
-                title=row.title,
-                filename=(row.metadata_json or {}).get("filename"),
-                pages=(row.metadata_json or {}).get("pages"),
-                chunk_count=chunk_counts.get(row.id, 0),
-                created_at=row.created_at,
+        jobs = {
+            row.document_id: row
+            for row in session.query(IngestionJobRow).all()
+        }
+        summaries: list[DocumentSummary] = []
+        seen: set[str] = set()
+        rows = (
+            session.query(DocumentRow)
+            .order_by(DocumentRow.created_at.desc(), DocumentRow.id)
+            .all()
+        )
+        for row in rows:
+            seen.add(row.id)
+            metadata = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+            job = jobs.get(row.id)
+            actual_chunks = chunk_counts.get(row.id, 0)
+            if job is None or job.status == "succeeded":
+                # "Stored" must mean searchable: a document row with
+                # no chunks is a failed state, not a stored one (#80).
+                if actual_chunks == 0:
+                    summaries.append(
+                        DocumentSummary(
+                            document_id=row.id,
+                            title=row.title,
+                            filename=_meta_str(metadata, "filename"),
+                            pages=_meta_int(metadata, "pages"),
+                            chunk_count=0,
+                            created_at=row.created_at,
+                            status="failed",
+                            reason=(
+                                "No searchable passages are stored for this "
+                                "document — upload it again to retry."
+                            ),
+                            pages_with_text=_meta_int(metadata, "pages_with_text"),
+                        )
+                    )
+                else:
+                    summaries.append(
+                        DocumentSummary(
+                            document_id=row.id,
+                            title=row.title,
+                            filename=_meta_str(metadata, "filename"),
+                            pages=_meta_int(metadata, "pages"),
+                            chunk_count=actual_chunks,
+                            created_at=row.created_at,
+                            status="stored",
+                            pages_with_text=_meta_int(metadata, "pages_with_text"),
+                        )
+                    )
+            else:
+                status = "processing" if job.status == "processing" else "failed"
+                summaries.append(
+                    DocumentSummary(
+                        document_id=row.id,
+                        title=row.title,
+                        filename=_meta_str(metadata, "filename") or job.filename,
+                        pages=_meta_int(metadata, "pages"),
+                        # Row truth, not job bookkeeping (#80).
+                        chunk_count=actual_chunks,
+                        created_at=row.created_at,
+                        status=status,
+                        reason=_job_reason(status, job.error),
+                        pages_with_text=_meta_int(metadata, "pages_with_text"),
+                        chunks_total=job.chunks_total,
+                    )
+                )
+        for document_id, job in jobs.items():
+            if document_id in seen:
+                continue
+            filename = job.filename
+            title = _filename_title(filename)
+            if job.status == "succeeded":
+                # A succeeded job with no document row is a lost
+                # document; surface it as failed, never vanish (#80).
+                status, reason = "failed", _FAILED_REASON
+            elif job.status == "processing":
+                status, reason = "processing", _PROCESSING_REASON
+            else:
+                status, reason = "failed", _job_reason("failed", job.error)
+            summaries.append(
+                DocumentSummary(
+                    document_id=document_id,
+                    title=title,
+                    filename=filename,
+                    pages=None,
+                    chunk_count=0,
+                    created_at=job.created_at,
+                    status=status,
+                    reason=reason,
+                    chunks_total=job.chunks_total,
+                )
             )
-            for row in rows
-        ]
+        # Newest first; document_id ascending as the stable tie-break.
+        summaries.sort(key=lambda s: s.document_id)
+        summaries.sort(
+            key=lambda s: (s.created_at is not None, s.created_at), reverse=True
+        )
+        return summaries
     finally:
         session.close()
 
@@ -157,23 +299,29 @@ def existing_document_ids(session_factory, document_ids) -> set[str]:
 
 def document_titles(session_factory, document_ids) -> dict[str, str]:
     """Titles by document id, including documents still processing
-    (which ``list_documents`` hides) — guidance under a scope needs
+    (including job-only rows) — guidance under a scope needs
     to name a ticked-but-unsearchable document, not drop it."""
     session = session_factory()
     try:
-        rows = (
+        titles = dict(
             session.query(DocumentRow.id, DocumentRow.title)
             .filter(DocumentRow.id.in_(list(document_ids)))
             .all()
         )
-        return {row[0]: row[1] for row in rows}
+        for document_id, filename in (
+            session.query(IngestionJobRow.document_id, IngestionJobRow.filename)
+            .filter(IngestionJobRow.document_id.in_(list(document_ids)))
+            .all()
+        ):
+            titles.setdefault(document_id, _filename_title(filename))
+        return titles
     finally:
         session.close()
 
 
 def incomplete_document_titles(session_factory) -> list[str]:
     """Titles of documents whose ingestion has not completed, in id
-    order. ``list_documents`` hides them; a library-wide answer that
+    order. A library-wide answer that
     claims to cover every document (issue #71 broad sections) must
     name them as not searched yet instead of omitting them."""
     session = session_factory()
@@ -181,13 +329,23 @@ def incomplete_document_titles(session_factory) -> list[str]:
         incomplete = incomplete_document_ids(session)
         if not incomplete:
             return []
-        rows = (
+        titles = dict(
             session.query(DocumentRow.id, DocumentRow.title)
             .filter(DocumentRow.id.in_(list(incomplete)))
-            .order_by(DocumentRow.id)
             .all()
         )
-        return [row[1] for row in rows]
+        # Job-only incomplete documents (partial rows cleaned up after
+        # a failure, or a large upload whose first slice has not
+        # landed) have no document row; name them from the job's
+        # filename instead of omitting them silently (#80).
+        for document_id, filename in (
+            session.query(IngestionJobRow.document_id, IngestionJobRow.filename)
+            .filter(IngestionJobRow.document_id.in_(list(incomplete)))
+            .all()
+        ):
+            if document_id not in titles:
+                titles[document_id] = _filename_title(filename)
+        return [titles[doc_id] for doc_id in sorted(titles)]
     finally:
         session.close()
 

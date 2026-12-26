@@ -63,10 +63,10 @@ def test_library_rows_carry_filename_pages_chunks_date_and_status():
     assert '"doc-card"' in js
     assert '"doc-name"' in js
     assert '"doc-meta"' in js
-    assert '"doc-status"' in js
+    assert '"doc-status doc-status-"' in js  # #80 per-state label
     assert '"Stored"' in js
-    assert 'stored " + new Date(doc.created_at).toLocaleString()' in js
-    assert 'count.textContent = String(documents.length)' in js
+    assert '(status === "stored" ? "stored " : "uploaded ")' in js  # #80 honest date label
+    assert '"In evidence" counts only searchable documents' in js  # #80
     # The badge is a plain "PDF" label, not an image or emoji asset.
     assert '"doc-badge"' in js
 

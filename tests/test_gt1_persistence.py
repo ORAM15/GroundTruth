@@ -303,8 +303,14 @@ def test_upload_rejects_empty_payload(client):
 
 def test_upload_rejects_corrupt_pdf(client):
     test_client, _, _ = client
+    # No %PDF- header at all: explicit not_a_pdf state (#80).
     response = upload(test_client, b"this is not a pdf at all")
+    assert response.status_code == 415
+    assert response.json()["state"] == "not_a_pdf"
+    # Header present but body garbage: malformed_pdf state.
+    response = upload(test_client, b"%PDF-1.4\n" + b"garbage" * 50)
     assert response.status_code == 422
+    assert response.json()["state"] == "malformed_pdf"
 
 
 def test_upload_rejects_oversized_pdf(client):

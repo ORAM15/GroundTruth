@@ -376,6 +376,13 @@ button:disabled { opacity: 0.55; cursor: wait; }
   white-space: nowrap;
 }
 
+/* Issue #80: processing/failed rows are labelled, not hidden, and
+ * never look selectable. Reason text wraps on narrow screens. */
+.doc-status-processing { color: var(--accent); background: var(--accent-soft); border-color: var(--line); }
+.doc-status-failed { color: #fca5a5; background: #2a1414; border-color: #5b2323; }
+.doc-reason { color: var(--muted); font-size: 0.85rem; margin-top: 0.2rem; word-break: break-word; }
+.doc-card-not-searchable { cursor: default; }
+
 .empty-state { color: var(--muted); }
 
 /* ---------------- conversation ---------------- */

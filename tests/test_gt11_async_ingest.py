@@ -178,10 +178,12 @@ def test_small_doc_stays_synchronous(client):
     assert body["duplicate"] is False
     assert set(body) == {
         "status",
+        "state",
         "document_id",
         "version_id",
         "filename",
         "pages",
+        "pages_with_text",
         "chunks",
         "duplicate",
     }
@@ -208,7 +210,7 @@ def test_large_doc_returns_202_and_completes(client, monkeypatch):
     assert response.status_code == 202
     body = response.json()
     assert body["status"] == "processing"
-    assert set(body) == {"status", "document_id", "version_id", "filename", "pages", "chunks"}
+    assert set(body) == {"status", "state", "document_id", "version_id", "filename", "pages", "pages_with_text", "chunks"}  # #80 state fields
     assert body["pages"] == 5
     assert body["chunks"] == 250
 
@@ -255,8 +257,13 @@ def test_processing_doc_hidden_until_job_completes(client, monkeypatch):
     assert status["chunks_done"] == 0
     assert status["chunks_total"] == 250
 
-    # The processing document is listed nowhere and answered from nowhere.
-    assert test_client.get("/api/v1/documents").json() == []
+    # Issue #80: the processing document is listed labelled as such
+    # (never as stored/searchable) and answered from nowhere.
+    listed = test_client.get("/api/v1/documents").json()
+    assert len(listed) == 1
+    assert listed[0]["status"] == "processing"
+    assert listed[0]["reason"]
+    assert listed[0]["chunks_total"] == 250
     answer = _ask(test_client, "What does async ingestion evidence line 42 say?")
     assert answer["decision"] == "ABSTAIN"
 
@@ -456,8 +463,15 @@ def test_terminal_failure_leaves_no_partial_document(client, monkeypatch):
 
     status = test_client.get(f"/api/v1/documents/{document_id}/ingestion").json()
     assert status["status"] == "failed"
-    assert "injected terminal failure" in (status["error"] or "")
-    assert test_client.get("/api/v1/documents").json() == []
+    # Issue #80: raw worker error internals are never echoed.
+    assert "injected terminal failure" not in (status["error"] or "")
+    assert "upload the document again" in (status["error"] or "")
+    # Issue #80: the failed document stays listed, labelled failed
+    # with a plain reason that does not echo internal error text.
+    listed = test_client.get("/api/v1/documents").json()
+    assert len(listed) == 1
+    assert listed[0]["status"] == "failed"
+    assert "injected terminal failure" not in (listed[0]["reason"] or "")
     counts = _row_counts(factory)
     assert counts["documents"] == 0
     assert counts["versions"] == 0

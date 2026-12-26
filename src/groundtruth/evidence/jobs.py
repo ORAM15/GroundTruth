@@ -85,6 +85,20 @@ def _to_job(row: IngestionJobRow) -> IngestionJob:
     )
 
 
+def plain_job_error(status: str, error: str | None) -> str | None:
+    """Plain-words job error safe to show anyone (#80): raw worker
+    error text can carry provider/SQL internals, so only the
+    interrupted state is distinguished, everything else is generic."""
+    if status != "failed":
+        return None
+    if error and error.startswith(INTERRUPTED_ERROR_PREFIX):
+        return (
+            f"{INTERRUPTED_ERROR_PREFIX} (the service restarted before "
+            "the job finished); upload the document again to retry."
+        )
+    return "Processing failed; upload the document again to retry."
+
+
 def create_ingestion_job(
     session_factory,
     *,
@@ -92,10 +106,14 @@ def create_ingestion_job(
     version_id: str,
     filename: str | None,
     chunks_total: int,
-) -> IngestionJob:
+) -> tuple[IngestionJob, bool]:
     """Insert a ``processing`` job row, or return the existing row if a
     concurrent upload of the same content already created one (the
-    ``document_id`` unique constraint makes the race safe to absorb)."""
+    ``document_id`` unique constraint makes the race safe to absorb).
+
+    Returns ``(job, created)``: ``created`` is False when an existing
+    row was returned, so the caller must not schedule a second worker
+    for a job another upload already owns (#80)."""
     session = session_factory()
     try:
         row = IngestionJobRow(
@@ -119,8 +137,8 @@ def create_ingestion_job(
             )
             if existing is None:
                 raise
-            return _to_job(existing)
-        return _to_job(row)
+            return _to_job(existing), False
+        return _to_job(row), True
     finally:
         session.close()
 
@@ -157,11 +175,22 @@ def update_ingestion_job(session_factory, document_id: str, **fields) -> None:
         session.close()
 
 
-def reset_ingestion_job(session_factory, document_id: str) -> None:
-    """Return a failed job to ``processing`` for a fresh upload attempt."""
-    update_ingestion_job(
-        session_factory, document_id, status="processing", chunks_done=0, error=None
-    )
+def reset_ingestion_job(
+    session_factory,
+    document_id: str,
+    *,
+    filename: str | None = None,
+    chunks_total: int | None = None,
+) -> None:
+    """Return a failed job to ``processing`` for a fresh upload attempt,
+    refreshing filename/total so stale bookkeeping never survives a
+    re-upload under a new name or size (#80)."""
+    fields: dict = {"status": "processing", "chunks_done": 0, "error": None}
+    if filename is not None:
+        fields["filename"] = filename
+    if chunks_total is not None:
+        fields["chunks_total"] = chunks_total
+    update_ingestion_job(session_factory, document_id, **fields)
 
 
 def recover_stale_processing_jobs(session_factory) -> int:
@@ -287,11 +316,22 @@ def run_ingestion_job(
             model_provider=model_provider,
             model_name=model_name,
         )
+        if stored.chunk_count != len(version.chunks):
+            # A partial version must never be marked succeeded (#80):
+            # the duplicate short-circuit can return another attempt's
+            # incomplete rows. Fail honestly; the partial rows stay
+            # excluded from retrieval and the re-upload path deletes
+            # them before retrying.
+            raise RuntimeError(
+                f"Ingestion incomplete: stored {stored.chunk_count} of "
+                f"{len(version.chunks)} chunks."
+            )
         update_ingestion_job(
             session_factory,
             document.document_id,
             status="succeeded",
             chunks_done=stored.chunk_count,
+            chunks_total=len(version.chunks),
         )
     except Exception as exc:
         # The job row is the durable record of this failure (the UI
@@ -308,11 +348,13 @@ def run_ingestion_job(
                 document.document_id,
             )
         try:
+            # Only plain text is stored as the job error (#80); the
+            # raw exception is already in the server log above.
             update_ingestion_job(
                 session_factory,
                 document.document_id,
                 status="failed",
-                error=str(exc)[:MAX_ERROR_CHARS],
+                error=plain_job_error("failed", str(exc)),
             )
         except Exception:
             logger.exception(

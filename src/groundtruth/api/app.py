@@ -53,7 +53,12 @@ from groundtruth.generation.guidance import (
     guidance_message,
     is_topicless_question,
 )
-from groundtruth.ingestion.pdf import PdfLoader, StructureAwareChunker
+from groundtruth.ingestion.pdf import (
+    EncryptedPdfError,
+    PdfLoader,
+    StructureAwareChunker,
+    TooManyPagesError,
+)
 from groundtruth.retrieval import service as retrieval_service
 
 
@@ -89,9 +94,61 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="GroundTruth", version="0.1.0", lifespan=lifespan)
 
+
+class _UploadSizeLimitMiddleware:
+    """Reject uploads whose declared Content-Length exceeds the size
+    policy before multipart parsing spools the body (#80). Chunked
+    bodies without a declared length are still bounded by the
+    handler's capped read; this closes the common declared case."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("method") == "POST":
+            headers = dict(scope.get("headers") or [])
+            raw = headers.get(b"content-length")
+            if raw is not None:
+                try:
+                    declared = int(raw)
+                except ValueError:
+                    declared = 0
+                # Multipart framing overhead allowance.
+                if declared > MAX_UPLOAD_BYTES + 1024 * 1024:
+                    body = (
+                        b'{"status":"rejected","state":"file_too_large",'
+                        b'"reason":"This file is larger than the 25 MB '
+                        b'upload limit. Split it into smaller PDFs and '
+                        b'upload those instead.","detail":"This file is '
+                        b'larger than the 25 MB upload limit. Split it '
+                        b'into smaller PDFs and upload those instead.",'
+                        b'"filename":null}'
+                    )
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 413,
+                            "headers": [
+                                (b"content-type", b"application/json"),
+                                (b"content-length", str(len(body)).encode()),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": body})
+                    return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_UploadSizeLimitMiddleware)
+
 logger = logging.getLogger(__name__)
 
+# Documented size policy (issue #80, README "Ingestion states and
+# size policy"): PDF only, at most 25 MB and MAX_PAGES pages; uploads
+# over one embedding slice (100 chunks) ingest asynchronously.
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB upload limit for the MVP.
+MAX_CHUNKS = 10_000  # Bounds embedding quota/work per document (#80).
+_UPLOAD_READ_CHUNK = 1024 * 1024
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -251,6 +308,13 @@ class DocumentListItem(BaseModel):
     pages: int | None = None
     chunk_count: int
     created_at: datetime | None = None
+    # Issue #80 ingestion honesty: stored | processing | failed, with
+    # a plain-words reason for non-stored rows. Only "stored" rows are
+    # searchable/selectable.
+    status: str = "stored"
+    reason: str | None = None
+    pages_with_text: int | None = None
+    chunks_total: int | None = None
 
 
 class IngestionJobResponse(BaseModel):
@@ -350,9 +414,42 @@ def list_documents(session_factory: SessionFactoryDep) -> list[DocumentListItem]
             pages=summary.pages,
             chunk_count=summary.chunk_count,
             created_at=summary.created_at,
+            status=summary.status,
+            reason=summary.reason,
+            pages_with_text=summary.pages_with_text,
+            chunks_total=summary.chunks_total,
         )
         for summary in store.list_documents(session_factory)
     ]
+
+
+def _upload_rejection(
+    status_code: int,
+    state: str,
+    reason: str,
+    filename: str,
+    **extra: Any,
+) -> JSONResponse:
+    """Explicit ingestion state for a known-bad upload (issue #80).
+
+    ``state`` is stable/machine-readable, ``reason`` is plain words
+    safe to show verbatim (never parser/provider internals), and
+    ``detail`` mirrors ``reason`` for clients that only read the
+    FastAPI error field. Rejected files are not persisted: there is
+    no junk row to clean up, and the state is reported synchronously
+    to the uploader instead of silently vanishing.
+    """
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": "rejected",
+            "state": state,
+            "reason": reason,
+            "detail": reason,
+            "filename": filename,
+            **extra,
+        },
+    )
 
 
 @app.post("/api/v1/documents")
@@ -362,13 +459,58 @@ async def ingest_document(
     session_factory: SessionFactoryDep,
     embedding_provider: EmbeddingProviderDep,
 ):
-    if file.content_type not in {"application/pdf", "application/octet-stream"}:
-        raise HTTPException(status_code=415, detail="Only PDF uploads are supported in the MVP.")
-    payload = await file.read()
+    # String(500) columns: a huge filename must not 500 on Postgres.
+    filename = (file.filename or "document.pdf")[:500]
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    if content_type not in {
+        "application/pdf",
+        "application/x-pdf",
+        "application/octet-stream",
+    }:
+        return _upload_rejection(
+            415,
+            "unsupported_type",
+            "Only PDF uploads are supported. Convert the file to PDF and try again.",
+            filename,
+        )
+    # Read with the size cap enforced as bytes arrive, bounding
+    # handler memory (declared-oversized bodies are rejected earlier
+    # by _UploadSizeLimitMiddleware, before multipart spooling).
+    chunks: list[bytes] = []
+    received = 0
+    while True:
+        chunk = await file.read(_UPLOAD_READ_CHUNK)
+        if not chunk:
+            break
+        received += len(chunk)
+        if received > MAX_UPLOAD_BYTES:
+            return _upload_rejection(
+                413,
+                "file_too_large",
+                "This file is larger than the 25 MB upload limit. "
+                "Split it into smaller PDFs and upload those instead.",
+                filename,
+            )
+        chunks.append(chunk)
+    payload = b"".join(chunks)
     if not payload:
-        raise HTTPException(status_code=400, detail="Uploaded document is empty.")
-    if len(payload) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Uploaded document exceeds the 25 MB limit.")
+        return _upload_rejection(
+            400,
+            "empty_file",
+            "The uploaded file is empty (0 bytes). Choose a PDF with content.",
+            filename,
+        )
+    # The PDF header may follow a short prefix; the spec allows it
+    # within the first 1024 bytes. No header = not a PDF at all,
+    # which is a different honest state from a damaged PDF.
+    if b"%PDF-" not in payload[:1024]:
+        return _upload_rejection(
+            415,
+            "not_a_pdf",
+            "This file is not a PDF, whatever its name says. "
+            "Upload a real PDF document.",
+            filename,
+        )
     if session_factory is None:
         raise HTTPException(
             status_code=503,
@@ -380,20 +522,88 @@ async def ingest_document(
             detail="Embeddings are not configured: GEMINI_API_KEY is not set.",
         )
 
-    filename = file.filename or "document.pdf"
     try:
         parsed = PdfLoader().load_bytes(payload, filename=filename)
-    except Exception as exc:  # pypdf raises PdfReadError and friends on bad input.
-        raise HTTPException(status_code=422, detail=f"Could not parse PDF: {exc}") from exc
+    except EncryptedPdfError:
+        return _upload_rejection(
+            422,
+            "encrypted_pdf",
+            "This PDF is password-protected, so its text cannot be read. "
+            "Remove the password and upload it again.",
+            filename,
+        )
+    except TooManyPagesError as exc:
+        return _upload_rejection(
+            413,
+            "too_many_pages",
+            f"This PDF has {exc.page_count} pages, over the {exc.limit}-page "
+            "limit. Split it into smaller PDFs and upload those instead.",
+            filename,
+            pages=exc.page_count,
+        )
+    except Exception:
+        # Parser internals stay in the server log; the uploader gets
+        # a plain-words state, not a pypdf exception string (#80).
+        logger.exception("Could not parse uploaded PDF %r", filename)
+        return _upload_rejection(
+            422,
+            "malformed_pdf",
+            "This PDF could not be read — it may be damaged or incomplete. "
+            "Try re-exporting it, then upload again. Nothing was stored.",
+            filename,
+        )
 
-    # Ids are content-addressed so re-uploading identical bytes is idempotent.
+    # Ids are content-addressed (hash of the extracted text) so
+    # re-uploading the same document — even re-exported to different
+    # bytes — is a deterministic duplicate, never a second copy.
     document_id = parsed.content_hash[:32]
     version_id = f"{document_id}:v1"
     version = StructureAwareChunker().chunk(parsed, version_id)
+    if len(version.chunks) > MAX_CHUNKS:
+        return _upload_rejection(
+            413,
+            "too_many_chunks",
+            f"This PDF produces {len(version.chunks)} passages, over the "
+            f"{MAX_CHUNKS}-passage limit. Split it into smaller PDFs "
+            "and upload those instead.",
+            filename,
+            pages=parsed.page_count,
+            pages_with_text=parsed.text_page_count,
+        )
     if not version.chunks:
-        raise HTTPException(
-            status_code=422,
-            detail="No extractable text found in the PDF; nothing to store.",
+        if parsed.page_count == 0:
+            return _upload_rejection(
+                422,
+                "no_extractable_text",
+                "This PDF has no pages, so there is no text to store.",
+                filename,
+                pages=0,
+                pages_with_text=0,
+            )
+        if parsed.text_page_count == 0:
+            # Scanned/image-only PDFs land here. OCR is deferred by
+            # decision (see ingestion/pdf.py); say so plainly.
+            return _upload_rejection(
+                422,
+                "no_extractable_text",
+                f"No extractable text was found in this PDF "
+                f"({parsed.page_count} "
+                f"{'page' if parsed.page_count == 1 else 'pages'}). "
+                "Scanned or image-only PDFs cannot be searched yet — "
+                "OCR is not enabled. Nothing was stored.",
+                filename,
+                pages=parsed.page_count,
+                pages_with_text=0,
+            )
+        return _upload_rejection(
+            422,
+            "no_searchable_text",
+            "Text was found in this PDF, but none of it could be stored "
+            "as searchable passages (for example, a document of headings "
+            "only). Nothing was stored.",
+            filename,
+            pages=parsed.page_count,
+            pages_with_text=parsed.text_page_count,
         )
 
     document = Document(
@@ -402,7 +612,11 @@ async def ingest_document(
         source_type="pdf",
         source_uri=parsed.source_uri,
         created_at=datetime.now(UTC),
-        metadata={"filename": filename, "pages": parsed.page_count},
+        metadata={
+            "filename": filename,
+            "pages": parsed.page_count,
+            "pages_with_text": parsed.text_page_count,
+        },
         versions=(version,),
     )
     # A job row, when one exists, is the authority on this content's
@@ -415,30 +629,55 @@ async def ingest_document(
             status_code=202,
             content={
                 "status": "processing",
+                "state": "processing",
                 "document_id": document_id,
                 "version_id": version_id,
                 "filename": filename,
                 "pages": parsed.page_count,
+                "pages_with_text": parsed.text_page_count,
                 "chunks": len(version.chunks),
             },
         )
-    # A failed job's partial document was deleted by its worker, so the
-    # content is ingestible again — but the duplicate check below must
-    # be skipped for it (there are no rows to find, and the job row
-    # itself is the record of this content).
-    skip_duplicate_check = job is not None and job.status == "failed"
-    if skip_duplicate_check:
-        jobs.reset_ingestion_job(session_factory, document_id)
-        job = None
-    if not skip_duplicate_check:
+    # A failed job means the content is ingestible again. Its worker
+    # was supposed to delete partial rows, but that cleanup is
+    # best-effort: delete any leftovers here so a partial document can
+    # never masquerade as a stored duplicate (#80), then reset the
+    # job with fresh bookkeeping.
+    reset_job = job is not None and job.status != "succeeded"
+    if reset_job:
+        store.delete_document(session_factory, document_id)
+        jobs.reset_ingestion_job(
+            session_factory,
+            document_id,
+            filename=filename,
+            chunks_total=len(version.chunks),
+        )
+    if not reset_job:
         already = store.find_stored_version(session_factory, parsed.content_hash)
+        if already is not None and already.chunk_count != len(version.chunks):
+            # Incomplete rows with no failed job to explain them:
+            # never claim duplicate/stored for a partial document.
+            logger.warning(
+                "Deleting incomplete stored version %s (%d of %d chunks)",
+                already.document_id,
+                already.chunk_count,
+                len(version.chunks),
+            )
+            store.delete_document(session_factory, already.document_id)
+            already = None
         if already is not None:
             return {
                 "status": "stored",
+                "state": "duplicate",
+                "reason": (
+                    "This exact document is already stored; "
+                    "nothing was duplicated."
+                ),
                 "document_id": already.document_id,
                 "version_id": already.version_id,
                 "filename": filename,
                 "pages": parsed.page_count,
+                "pages_with_text": parsed.text_page_count,
                 "chunks": already.chunk_count,
                 "duplicate": True,
             }
@@ -461,7 +700,56 @@ async def ingest_document(
                 model_name=model_name,
             )
         except EmbeddingError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            # Provider internals stay in the server log (#80). A reset
+            # job must be marked failed again, or it would sit in
+            # "processing" forever with no worker behind it and every
+            # retry would be refused as already-processing.
+            logger.exception("Embedding failed during upload of %r", filename)
+            if reset_job:
+                jobs.update_ingestion_job(
+                    session_factory,
+                    document_id,
+                    status="failed",
+                    error=jobs.plain_job_error("failed", str(exc)),
+                )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "The embedding service failed, so the document was "
+                    "not stored. Please try uploading again."
+                ),
+            ) from exc
+        except Exception as exc:
+            logger.exception("Storing upload %r failed", filename)
+            if reset_job:
+                jobs.update_ingestion_job(
+                    session_factory,
+                    document_id,
+                    status="failed",
+                    error=jobs.plain_job_error("failed", str(exc)),
+                )
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "The document could not be stored. "
+                    "Please try uploading again."
+                ),
+            ) from exc
+        if stored.chunk_count != len(version.chunks):
+            if reset_job:
+                jobs.update_ingestion_job(
+                    session_factory,
+                    document_id,
+                    status="failed",
+                    error=jobs.plain_job_error("failed", "incomplete store"),
+                )
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "The document could not be stored completely. "
+                    "Please try uploading again."
+                ),
+            )
         # Defensive, and a no-op when no job row exists: a failed job
         # was reset above and the content fit in one slice after all,
         # so the document is complete and the job must not stay
@@ -471,23 +759,53 @@ async def ingest_document(
             document_id,
             status="succeeded",
             chunks_done=stored.chunk_count,
+            chunks_total=len(version.chunks),
         )
         return {
             "status": "stored",
+            "state": "duplicate" if stored.duplicate else "stored",
             "document_id": stored.document_id,
             "version_id": stored.version_id,
             "filename": filename,
             "pages": parsed.page_count,
+            "pages_with_text": parsed.text_page_count,
             "chunks": stored.chunk_count,
             "duplicate": stored.duplicate,
         }
-    jobs.create_ingestion_job(
+    _job, created = jobs.create_ingestion_job(
         session_factory,
         document_id=document_id,
         version_id=version_id,
         filename=filename,
         chunks_total=len(version.chunks),
     )
+    if not created and _job.status == "succeeded":
+        # Job succeeded once but its document rows are gone (the
+        # duplicate check above found nothing complete): reset and
+        # ingest for real instead of reporting processing forever.
+        jobs.reset_ingestion_job(
+            session_factory,
+            document_id,
+            filename=filename,
+            chunks_total=len(version.chunks),
+        )
+    elif not created and not reset_job:
+        # A concurrent upload already owns this job and its worker;
+        # scheduling a second worker could mark a partial document
+        # succeeded (#80). Report processing and let it finish.
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "processing",
+                "state": "processing",
+                "document_id": document_id,
+                "version_id": version_id,
+                "filename": filename,
+                "pages": parsed.page_count,
+                "pages_with_text": parsed.text_page_count,
+                "chunks": len(version.chunks),
+            },
+        )
     schedule_ingestion(
         background_tasks,
         jobs.run_ingestion_job,
@@ -502,10 +820,12 @@ async def ingest_document(
         status_code=202,
         content={
             "status": "processing",
+            "state": "processing",
             "document_id": document_id,
             "version_id": version_id,
             "filename": filename,
             "pages": parsed.page_count,
+            "pages_with_text": parsed.text_page_count,
             "chunks": len(version.chunks),
         },
     )
@@ -535,7 +855,7 @@ def ingestion_status(document_id: str, session_factory: SessionFactoryDep):
         status=job.status,
         chunks_done=job.chunks_done,
         chunks_total=job.chunks_total,
-        error=job.error,
+        error=jobs.plain_job_error(job.status, job.error),
         created_at=job.created_at,
         updated_at=job.updated_at,
     )
@@ -614,16 +934,21 @@ def _scope_info(
                 f"and {len(documents) - 10} more documents"
             ]
     excluded = _clean_titles(excluded_titles)
+    # Excluded documents (processing/failed/unticked) mean coverage
+    # is not "all documents", whatever the caller passed (#80).
+    effective_all = all_documents and not excluded
     if nothing_searched:
         label = (
             "Not searched yet: " + ", ".join(documents)
             if documents
             else "Searched: nothing yet"
         )
-    elif all_documents:
+    elif effective_all:
         label = "Searched: all documents"
     elif documents:
         label = "Searched: " + ", ".join(documents)
+    elif all_documents:
+        label = "Searched: all stored documents"
     else:
         # Scoped, but no titles are known: name the shape of the
         # scope, never claim "all documents".
@@ -632,7 +957,7 @@ def _scope_info(
         label += " (not searched yet: " + ", ".join(excluded) + ")"
     return ScopeInfo(
         documents=documents,
-        all_documents=all_documents,
+        all_documents=effective_all,
         label=label,
         excluded_documents=excluded,
         truncated=truncated,
@@ -759,7 +1084,10 @@ def _broad_query_response(
     (empty library, or every selected document still processing) so
     the normal path produces its honest empty/processing decline.
     """
-    stored = store.list_documents(session_factory)
+    # Only stored documents can be sectioned; processing/failed rows
+    # are named as not searched, never given a section (#80).
+    listed = store.list_documents(session_factory)
+    stored = [doc for doc in listed if doc.status == "stored"]
     excluded_titles: list[str] = []
     if scope_ids:
         by_id = {doc.document_id: doc for doc in stored}
@@ -790,6 +1118,24 @@ def _broad_query_response(
             if " ".join((doc.title or "").split()).lower() == wanted
         ]
         if not matched:
+            # A subject naming a known processing/failed document
+            # must not fall through to another document's answer
+            # under its name (#80): decline, naming it not searched.
+            non_stored = [
+                doc
+                for doc in listed
+                if doc.status != "stored"
+                and " ".join((doc.title or "").split()).lower() == wanted
+            ]
+            if non_stored:
+                title = (_clean_titles([non_stored[0].title]) or ["Untitled document"])[0]
+                return _decline_response(
+                    question=request.question,
+                    kind="processing",
+                    searched_titles=[title],
+                    all_documents=False,
+                    excluded_titles=[title],
+                )
             return None
         candidates = matched[:1]
         excluded_titles = []
@@ -896,7 +1242,11 @@ def _broad_query_response(
         try:
             draft = generation_provider.generate(prompt)
         except GenerationError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.exception("Generation failed for broad section")
+            raise HTTPException(
+                status_code=502,
+                detail="The answer service failed. Please try again.",
+            ) from exc
         split = extract_not_found_parts(draft)
         labels = sanitize_not_found_labels(split.not_found, request.question)
         if not split.valid or (not split.body and not split.not_found):
@@ -1114,6 +1464,16 @@ def query(
         existing = store.existing_document_ids(session_factory, scope_ids)
         for doc_id in scope_ids:
             if doc_id not in existing:
+                known_job = jobs.get_ingestion_job(session_factory, doc_id)
+                if known_job is not None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=(
+                            "That document is not searchable yet "
+                            f"(ingestion {known_job.status}); no scoped "
+                            "search was performed."
+                        ),
+                    )
                 raise HTTPException(
                     status_code=404,
                     detail=(
@@ -1128,15 +1488,21 @@ def query(
     # Guidance needs no embedding or generation provider, so it is
     # answered before either is consulted. A scoped question gets
     # guidance about the scoped document only; a scoped document still
-    # processing is not listed, so it falls through to the normal path
+    # processing is not stored, so it falls through to the normal path
     # and its scoped "still being ingested" abstention.
     if is_topicless_question(request.question):
-        stored = store.list_documents(session_factory)
+        stored = [
+            doc
+            for doc in store.list_documents(session_factory)
+            if doc.status == "stored"
+        ]
         excluded_titles: list[str] = []
+        if not scope_ids:
+            excluded_titles = store.incomplete_document_titles(session_factory)
         if scope_ids:
             by_id = {doc.document_id: doc for doc in stored}
             stored = [by_id[doc_id] for doc_id in scope_ids if doc_id in by_id]
-            # Ticked but not listed = still processing/failed. Name
+            # Ticked but not stored = still processing/failed. Name
             # them as not searched instead of dropping them silently.
             missing = [doc_id for doc_id in scope_ids if doc_id not in by_id]
             if missing:
@@ -1180,7 +1546,15 @@ def query(
         except retrieval_service.UnknownDocumentError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except EmbeddingError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            # Provider internals stay in the server log (#80).
+            logger.exception("Embedding failed during query search")
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "The embedding service failed, so the question "
+                    "could not be searched. Please try again."
+                ),
+            ) from exc
 
     # Issue #69 partial answers: a visibly compound question is split
     # in code and each part is retrieved and gated on its own. Only
@@ -1306,7 +1680,11 @@ def query(
     try:
         draft = generation_provider.generate(prompt)
     except GenerationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.exception("Generation failed during query")
+        raise HTTPException(
+            status_code=502,
+            detail="The answer service failed. Please try again.",
+        ) from exc
     # Issue #69 single-clause fallback: trailing not-found lines are
     # peeled off and validated before verification, so the supported
     # body is verified exactly like a full answer. A malformed

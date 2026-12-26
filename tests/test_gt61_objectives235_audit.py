@@ -127,7 +127,7 @@ def test_failed_job_surfaces_error_and_unknown_job_404s(client):
     response = test_client.get("/api/v1/documents/doc-failed/ingestion")
     assert response.status_code == 200
     assert response.json()["status"] == "failed"
-    assert "quota exhausted" in response.json()["error"]
+    assert "quota exhausted" not in response.json()["error"]  # #80 plain error only
     assert test_client.get("/api/v1/documents/no-such-doc/ingestion").status_code == 404
 
 
@@ -144,7 +144,9 @@ def test_embedding_failure_during_upload_is_reported_not_silent(tmp_path):
                 files={"file": ("notes.pdf", TWO_PAGE_PDF, "application/pdf")},
             )
             assert response.status_code == 502
-            assert "embedding provider unavailable" in response.json()["detail"]
+            # Issue #80: provider internals are not echoed to the uploader.
+            assert "embedding provider unavailable" not in response.json()["detail"]
+            assert "not stored" in response.json()["detail"]
             assert test_client.get("/api/v1/documents").json() == []
     finally:
         app.dependency_overrides.clear()

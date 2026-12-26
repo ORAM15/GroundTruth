@@ -37,6 +37,43 @@ async function readErrorDetail(response) {
   return "Request failed with status " + response.status + ".";
 }
 
+/* Issue #80: upload rejections carry a stable state + plain-words
+ * reason. The activity card titles each state honestly instead of a
+ * generic "Upload failed" for every known-bad file. */
+const UPLOAD_REJECTION_TITLES = {
+  unsupported_type: "Not a PDF upload",
+  not_a_pdf: "Not a PDF",
+  empty_file: "Empty file",
+  file_too_large: "File too large",
+  too_many_pages: "Too many pages",
+  too_many_chunks: "Document too large",
+  malformed_pdf: "PDF could not be read",
+  encrypted_pdf: "Password-protected PDF",
+  no_extractable_text: "No extractable text",
+  no_searchable_text: "No searchable text",
+};
+
+async function readUploadRejection(response) {
+  try {
+    const body = await response.json();
+    if (body && typeof body.reason === "string") {
+      return {
+        title: UPLOAD_REJECTION_TITLES[body.state] || "Upload failed",
+        reason: body.reason,
+      };
+    }
+    if (body && typeof body.detail === "string") {
+      return { title: "Upload failed", reason: body.detail };
+    }
+  } catch (err) {
+    /* fall through to the generic message */
+  }
+  return {
+    title: "Upload failed",
+    reason: "Request failed with status " + response.status + ".",
+  };
+}
+
 /* ---------------- status ---------------- */
 
 async function refreshStatus() {
@@ -67,6 +104,7 @@ async function refreshStatus() {
  * always names the current scope, and document names reach the DOM
  * only via textContent. */
 const selectedDocuments = new Map();
+let libraryHasNonStored = false;
 
 function selectedNames() {
   return Array.from(selectedDocuments.values());
@@ -84,6 +122,9 @@ function renderScopeBar() {
       names.length === 1
         ? "Searching 1 selected document"
         : "Searching " + names.length + " selected documents";
+  } else if (libraryHasNonStored) {
+    text.textContent = "Searching: all stored documents";
+    summary.textContent = "Searching all stored documents";
   } else {
     text.textContent = "Searching: all documents";
     summary.textContent = "Searching all documents";
@@ -141,9 +182,16 @@ function renderDocuments(documents) {
   /* A selected document that is no longer listed (deleted, or the
    * list changed under us) must not stay in the scope silently: the
    * API would 404 on it, so drop it here and say so via the bar. */
-  const listedIds = new Set(documents.map((doc) => doc.document_id));
+  /* Only stored documents are searchable, so only they may stay in
+   * the scope: a document that left the list, or is processing /
+   * failed, must not stay selected silently (#80). */
+  const selectableIds = new Set(
+    documents
+      .filter((doc) => !doc.status || doc.status === "stored")
+      .map((doc) => doc.document_id)
+  );
   for (const docId of Array.from(selectedDocuments.keys())) {
-    if (!listedIds.has(docId)) selectedDocuments.delete(docId);
+    if (!selectableIds.has(docId)) selectedDocuments.delete(docId);
   }
   /* Refresh stored names too: a renamed/replaced document must not
    * keep its old filename in the scope bar while its card shows the
@@ -158,7 +206,13 @@ function renderDocuments(documents) {
   }
   clearChildren(list);
   empty.hidden = documents.length > 0;
-  count.textContent = String(documents.length);
+  libraryHasNonStored = documents.some(
+    (doc) => doc.status && doc.status !== "stored"
+  );
+  /* "In evidence" counts only searchable documents (#80). */
+  count.textContent = String(
+    documents.filter((doc) => !doc.status || doc.status === "stored").length
+  );
   for (const doc of documents) {
     const name = doc.filename || doc.title || doc.document_id;
     const item = makeEl("li", "doc-card");
@@ -169,38 +223,65 @@ function renderDocuments(documents) {
     item.appendChild(makeEl("span", "doc-badge", "PDF"));
     const body = makeEl("div", "doc-body");
     body.appendChild(makeEl("div", "doc-name", name));
+    const status = doc.status || "stored";
     const bits = [];
     if (doc.pages != null) bits.push(doc.pages + (doc.pages === 1 ? " page" : " pages"));
-    bits.push(doc.chunk_count + (doc.chunk_count === 1 ? " chunk" : " chunks"));
-    if (doc.created_at) bits.push("stored " + new Date(doc.created_at).toLocaleString());
+    if (doc.pages_with_text != null && doc.pages != null && doc.pages_with_text < doc.pages) {
+      bits.push("text on " + doc.pages_with_text + " of " + doc.pages + " pages");
+    }
+    if (status === "processing" && doc.chunks_total) {
+      bits.push(doc.chunk_count + " of " + doc.chunks_total + " chunks");
+    } else if (status === "stored") {
+      bits.push(doc.chunk_count + (doc.chunk_count === 1 ? " chunk" : " chunks"));
+    }
+    if (doc.created_at) {
+      bits.push(
+        (status === "stored" ? "stored " : "uploaded ") +
+          new Date(doc.created_at).toLocaleString()
+      );
+    }
     body.appendChild(makeEl("div", "doc-meta", bits.join(" · ")));
+    if (doc.reason) body.appendChild(makeEl("div", "doc-reason", doc.reason));
     item.appendChild(body);
     const side = makeEl("div", "doc-side");
-    /* Issue #70: the selection chip — a real checkbox, so keyboard
-     * and touch users get the same control as mouse users. The name
-     * in the aria-label is set as a property, never as markup. */
-    const chip = makeEl("label", "doc-select-chip");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.className = "doc-select-checkbox";
-    checkbox.checked = selectedDocuments.has(doc.document_id);
-    checkbox.setAttribute("aria-label", "Search in " + name);
-    checkbox.addEventListener("click", (event) => event.stopPropagation());
-    checkbox.addEventListener("change", () => toggleDocumentSelection(doc));
-    chip.appendChild(checkbox);
-    chip.appendChild(makeEl("span", null, "Search"));
-    chip.addEventListener("click", (event) => event.stopPropagation());
-    side.appendChild(chip);
-    /* Listed documents are stored by definition: the list endpoint
-     * excludes documents still processing or failed, so a row here is
-     * a stored document. Live job state shows in the upload activity
-     * card, never as a guessed badge on a library row. */
-    side.appendChild(makeEl("span", "doc-status", "Stored"));
+    if (status === "stored") {
+      /* Issue #70: the selection chip — a real checkbox, so keyboard
+       * and touch users get the same control as mouse users. The name
+       * in the aria-label is set as a property, never as markup.
+       * Processing/failed documents get no chip: they are not
+       * searchable and must not look selectable (#80). */
+      const chip = makeEl("label", "doc-select-chip");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "doc-select-checkbox";
+      checkbox.checked = selectedDocuments.has(doc.document_id);
+      checkbox.setAttribute("aria-label", "Search in " + name);
+      checkbox.addEventListener("click", (event) => event.stopPropagation());
+      checkbox.addEventListener("change", () => toggleDocumentSelection(doc));
+      chip.appendChild(checkbox);
+      chip.appendChild(makeEl("span", null, "Search"));
+      chip.addEventListener("click", (event) => event.stopPropagation());
+      side.appendChild(chip);
+    }
+    const statusLabel =
+      status === "processing"
+        ? "Processing"
+        : status === "failed"
+          ? "Failed"
+          : status === "stored"
+            ? "Stored"
+            : "Not searchable";
+    side.appendChild(makeEl("span", "doc-status doc-status-" + status, statusLabel));
     item.appendChild(side);
-    /* Clicking the card body toggles selection too (#65 behaviour,
-     * extended to a set by #70). */
-    item.title = "Click to select or deselect this document for searching";
-    item.addEventListener("click", () => toggleDocumentSelection(doc));
+    if (status === "stored") {
+      /* Clicking the card body toggles selection too (#65 behaviour,
+       * extended to a set by #70). */
+      item.title = "Click to select or deselect this document for searching";
+      item.addEventListener("click", () => toggleDocumentSelection(doc));
+    } else {
+      item.classList.add("doc-card-not-searchable");
+      item.title = doc.reason || statusLabel;
+    }
     list.appendChild(item);
   }
   renderScopeBar();
@@ -318,7 +399,8 @@ async function pollIngestion(documentId, uploadBody) {
         const lines = [
           "Stored " + (uploadBody.filename || "document") +
             ": " + uploadBody.pages + (uploadBody.pages === 1 ? " page" : " pages") +
-            ", " + uploadBody.chunks + (uploadBody.chunks === 1 ? " chunk" : " chunks") + ".",
+            ", " + (job.chunks_done || uploadBody.chunks) +
+            ((job.chunks_done || uploadBody.chunks) === 1 ? " chunk" : " chunks") + ".",
         ];
         for (const line of lines) result.appendChild(makeEl("div", null, line));
         result.hidden = false;
@@ -329,7 +411,9 @@ async function pollIngestion(documentId, uploadBody) {
           100
         );
         await refreshDocuments();
-      } else if (job.status === "failed") {
+      } else if (job.status !== "processing") {
+        /* Failed — or an unknown status, which must not poll forever
+         * dressed as processing (#80). */
         stop();
         /* GT-53: a job recovered after an interrupted run must not look
          * like an endless processing indicator or a generic failure —
@@ -347,11 +431,11 @@ async function pollIngestion(documentId, uploadBody) {
           setUploadActivity(
             "alert",
             "Processing failed",
-            "Processing failed: " + (job.error || "unknown error") +
-              " — please upload the document again to retry.",
+            job.error || "Processing failed — please upload the document again to retry.",
             null
           );
         }
+        await refreshDocuments();
       } else {
         const done = job.chunks_done || 0;
         const total = job.chunks_total || uploadBody.chunks || 0;
@@ -402,7 +486,12 @@ async function handleUpload(event) {
   setUploadActivity("", "Uploading…", "Uploading and processing…", 0);
   try {
     const response = await fetch("/api/v1/documents", { method: "POST", body: formData });
-    if (!response.ok) throw new Error(await readErrorDetail(response));
+    if (!response.ok) {
+      const rejection = await readUploadRejection(response);
+      const error = new Error(rejection.reason);
+      error.title = rejection.title;
+      throw error;
+    }
     const body = await response.json();
     if (response.status === 202 || body.status === "processing") {
       // Large document (GT-11): ingestion continues in the background.
@@ -421,6 +510,9 @@ async function handleUpload(event) {
     const lines = [
       "Stored " + (body.filename || "document") +
         ": " + body.pages + (body.pages === 1 ? " page" : " pages") +
+        (body.pages_with_text != null && body.pages_with_text < body.pages
+          ? " (text on " + body.pages_with_text + ")"
+          : "") +
         ", " + body.chunks + (body.chunks === 1 ? " chunk" : " chunks") + ".",
     ];
     if (body.duplicate) {
@@ -436,7 +528,10 @@ async function handleUpload(event) {
     );
     await refreshDocuments();
   } catch (err) {
-    setUploadActivity("alert", "Upload failed", "Upload failed: " + err.message, null);
+    setUploadActivity("alert", err.title || "Upload failed", err.message, null);
+    /* A failed/processing row may now exist in the library; show its
+     * honest state there too instead of leaving the list stale. */
+    refreshDocuments();
   } finally {
     button.disabled = false;
   }

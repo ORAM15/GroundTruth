@@ -51,7 +51,36 @@ Large documents take a different ingestion path: uploads over 100 chunks
 return `202` plus an ingestion job, and a background worker embeds and saves
 in slices of ≤100 chunks under a quota pacer (≤100 embedded items per 60s,
 matching the Gemini free-tier limit). Processing and failed documents are
-excluded from the document list and from retrieval. See GT-11 (issue #49).
+excluded from retrieval and listed labelled as processing/failed, never as
+stored. See GT-11 (issue #49).
+
+### Ingestion states and size policy (issue #80)
+
+No silent failures: every upload ends in an explicit state. Size policy:
+PDF only, at most **25 MB** (declared-oversized bodies rejected before multipart
+parsing; the handler read is capped as bytes arrive), at most
+**2,000 pages** (checked before text extraction) and at most
+**10,000 passages**; over 100 chunks
+ingests asynchronously as above. Upload responses carry a stable `state`
+plus a plain-words `reason`; the document list carries `status`
+(`stored` / `processing` / `failed`), a plain `reason` for non-stored
+rows, and extraction proof (`pages`, `pages_with_text`, `chunk_count`).
+
+| State | Meaning |
+|---|---|
+| `stored` / `duplicate` | Searchable; a duplicate (same extracted text) writes nothing and says so |
+| `processing` / `failed` (list) | Job running or failed/interrupted; not searchable, re-upload to retry |
+| `unsupported_type` / `not_a_pdf` | Not a PDF upload / no PDF header in the bytes |
+| `empty_file` | 0 bytes |
+| `file_too_large` / `too_many_pages` / `too_many_chunks` | Over the 25 MB / 2,000-page / 10,000-passage policy |
+| `malformed_pdf` / `encrypted_pdf` | Damaged PDF / password-protected PDF |
+| `no_extractable_text` | Scanned or image-only PDF: **OCR is deferred by decision** until a real corpus needs it |
+| `no_searchable_text` | Text found, but none storable as searchable passages (e.g. headings only) |
+
+Rejected files are not persisted — the state is reported synchronously to
+the uploader, so no junk rows accumulate in the library and no cleanup is
+needed. Parser/provider error internals are logged server-side, never
+echoed in reasons.
 
 ## Design decisions and trade-offs
 

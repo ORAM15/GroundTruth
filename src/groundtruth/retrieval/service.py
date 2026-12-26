@@ -53,9 +53,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from groundtruth.domain.models import Chunk
-from groundtruth.evidence.db import ChunkEmbeddingRow, ChunkRow, DocumentRow, DocumentVersionRow
+from groundtruth.evidence.db import (
+    ChunkEmbeddingRow,
+    ChunkRow,
+    DocumentRow,
+    DocumentVersionRow,
+    IngestionJobRow,
+)
 from groundtruth.evidence.embeddings import EmbeddingProvider as BatchEmbeddingProvider
-from groundtruth.evidence.store import incomplete_document_ids
+from groundtruth.evidence.store import _filename_title, incomplete_document_ids
 from groundtruth.retrieval.dense import DenseRetriever
 from groundtruth.retrieval.hybrid import HybridRetriever
 from groundtruth.retrieval.lexical import LexicalRetriever
@@ -227,7 +233,23 @@ def _load_corpus(session_factory, document_ids=None):
             filename = (document.metadata_json or {}).get("filename")
             return doc_id, document.title, filename
 
-        return chunks, embeddings, citation, documents, excluded
+        incomplete_titles = tuple(
+            documents[doc_id].title
+            if doc_id in documents
+            else _filename_title(
+                next(
+                    (
+                        row.filename
+                        for row in session.query(IngestionJobRow)
+                        .filter_by(document_id=doc_id)
+                        .all()
+                    ),
+                    None,
+                )
+            )
+            for doc_id in sorted(excluded)
+        )
+        return chunks, embeddings, citation, documents, excluded, incomplete_titles
     finally:
         session.close()
 
@@ -306,7 +328,7 @@ def search(
     for doc_id in [*(document_ids or ()), *([document_id] if document_id else [])]:
         if doc_id not in scope_ids:
             scope_ids.append(doc_id)
-    chunks, embeddings, citation, documents, excluded = _load_corpus(
+    chunks, embeddings, citation, documents, excluded, incomplete_titles = _load_corpus(
         session_factory, set(scope_ids) if scope_ids else None
     )
     if scope_ids:
@@ -346,11 +368,7 @@ def search(
         # Documents exist but every one is still ingesting/failed:
         # that is a processing state, not an empty store — saying
         # "nothing uploaded" would be false (issue #69 plain words).
-        pending = [
-            documents[doc_id].title or "Untitled document"
-            for doc_id in sorted(excluded)
-            if doc_id in documents
-        ]
+        pending = list(incomplete_titles)
         if pending:
             return QueryOutcome(
                 sufficient=False,
@@ -370,7 +388,9 @@ def search(
             best_dense_score=None,
             kind="empty",
         )
-    excluded_titles: tuple[str, ...] = ()
+    # Unscoped searches still name processing/failed documents as
+    # not searched, so no header can claim "all documents" (#80).
+    excluded_titles: tuple[str, ...] = () if scope_ids else incomplete_titles
     present_ids: set[str] = set()
     if scope_ids:
         # Name the selected documents that actually formed the corpus,

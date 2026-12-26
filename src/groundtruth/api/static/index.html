@@ -30,7 +30,7 @@
   <!-- Upload: its own panel so the current job state is always visible. -->
   <section class="panel upload-panel" aria-labelledby="upload-heading">
     <h2 id="upload-heading">Add a document</h2>
-    <p class="panel-note">PDF only, up to 25 MB. It is parsed, split into passages, and stored as searchable evidence.</p>
+    <p class="panel-note">PDF only, up to 25 MB and 2,000 pages. It is parsed, split into passages, and stored as searchable evidence. Scanned or image-only PDFs have no extractable text and cannot be stored yet.</p>
     <form id="upload-form">
       <label class="dropzone" id="dropzone" for="file-input">
         <span class="dropzone-icon" aria-hidden="true">PDF</span>
@@ -61,7 +61,7 @@
     <p id="documents-empty" class="empty-state">No documents stored yet. Upload a PDF to begin.</p>
     <ul id="documents-list" class="documents-list"></ul>
     <p id="documents-error" class="error-line" role="alert" hidden></p>
-    <p class="panel-footnote">Documents being processed appear here once they are stored. If an upload is interrupted, the upload box above says so and asks you to upload again.</p>
+    <p class="panel-footnote">Documents still processing or failed appear here labelled as such and are not searchable until stored. If an upload is interrupted, upload the document again to retry.</p>
   </section>
 
   <!-- Conversation: question history, answers with citations, evidence. -->

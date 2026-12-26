@@ -358,4 +358,6 @@ def test_generation_failure_is_502(client):
     generation.responder = GenerationError("provider exploded")
     response = ask(test_client, RELEVANT_QUESTION)
     assert response.status_code == 502
-    assert "provider exploded" in response.json()["detail"]
+    # Issue #80: provider internals are logged, not echoed.
+    assert "provider exploded" not in response.json()["detail"]
+    assert "try again" in response.json()["detail"]

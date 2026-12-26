@@ -518,6 +518,39 @@ function renderScopeHeader(payload) {
   return makeEl("p", "scope-header", payload.scope.label);
 }
 
+/* Issue #71: a broad answer renders as sub-headed sections, one per
+ * searched document, ending with the server's "what this does not
+ * cover" note — never one flat summary. Section headings, text and
+ * the note all render via textContent; citations inside a section
+ * become the same evidence chips as a normal answer. Not-found and
+ * unverified sections are labelled by their server-written text and
+ * a muted style, so a document with no coverage reads as exactly
+ * that, not as a gap in the layout. */
+function renderBroadSections(payload, turnId, byChunkId, evidenceIndex) {
+  const broad = payload.broad;
+  if (!broad || !broad.sections || broad.sections.length === 0) return null;
+  const wrap = makeEl("div", "broad-sections");
+  broad.sections.forEach((section) => {
+    const block = makeEl("section", "broad-section broad-section-" + section.status);
+    block.appendChild(makeEl("h4", "broad-section-heading", section.sub_question));
+    const text = makeEl("p", "broad-section-text");
+    renderAnswerWithCitations(text, turnId, section.text, byChunkId, evidenceIndex);
+    block.appendChild(text);
+    wrap.appendChild(block);
+  });
+  if (broad.coverage_note) {
+    const coverage = makeEl("div", "broad-coverage");
+    coverage.appendChild(makeEl("h4", "broad-coverage-heading", "What this does not cover"));
+    coverage.appendChild(makeEl(
+      "p",
+      "broad-coverage-note",
+      broad.coverage_note.replace(/^What this does not cover:\s*/, "")
+    ));
+    wrap.appendChild(coverage);
+  }
+  return wrap;
+}
+
 function renderEvidenceInto(section, turnId, evidence) {
   clearChildren(section);
   if (evidence.length === 0) return;
@@ -611,12 +644,22 @@ async function handleAsk(event) {
         answerBox.appendChild(makeEl(
           "p",
           "partial-note",
-          "Partial answer — part of your question was not found in your documents."
+          payload.broad
+            ? "Partial answer — see the sections and the coverage note below for what was not covered."
+            : "Partial answer — part of your question was not found in your documents."
         ));
       }
-      const answerText = makeEl("p");
-      renderAnswerWithCitations(answerText, turnId, payload.answer, byChunkId, evidenceIndex);
-      answerBox.appendChild(answerText);
+      /* Issue #71: broad answers render their labelled sections;
+       * the flat answer text (same content, for copy-paste) is not
+       * also shown, or the sections would appear twice. */
+      const broadSections = renderBroadSections(payload, turnId, byChunkId, evidenceIndex);
+      if (broadSections) {
+        answerBox.appendChild(broadSections);
+      } else {
+        const answerText = makeEl("p");
+        renderAnswerWithCitations(answerText, turnId, payload.answer, byChunkId, evidenceIndex);
+        answerBox.appendChild(answerText);
+      }
       const chips = makeEl("div", "citation-chips");
       citations.forEach((item) =>
         chips.appendChild(makeChip(turnId, item, chipLabel(item, evidenceIndex.get(item.chunk_id) || 0)))
@@ -668,6 +711,14 @@ async function handleAsk(event) {
       // The server message is already plain language (see #51): no
       // internal ids reach the user.
       decline.appendChild(makeEl("p", null, payload.message));
+      /* Issue #71: a broad decline still shows its labelled
+       * per-document sections (each not found / withheld) and the
+       * coverage note, so "nothing covers this topic" is shown per
+       * document instead of as one bare refusal. */
+      const broadDecline = renderBroadSections(
+        payload, turnId, new Map(), new Map()
+      );
+      if (broadDecline) decline.appendChild(broadDecline);
       /* Issue #69 structured decline: what was searched, the closest
        * passage that was not enough, and narrower questions to try.
        * Every string renders via textContent; suggestion buttons only

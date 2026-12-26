@@ -464,6 +464,32 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .turn-decline .decline-suggestion { display: block; margin-top: 0.3rem; text-align: left; }
 .turn-answer .partial-note { color: var(--muted); font-weight: 600; margin-bottom: 0.5rem; }
 
+/* Issue #71: broad answers as sub-headed per-document sections plus
+ * the "what this does not cover" note. Headings and text wrap at
+ * phone width; not-found/withheld sections are muted, never hidden. */
+.broad-sections { display: grid; gap: 0.85rem; min-width: 0; }
+.broad-section { min-width: 0; }
+.broad-section-heading {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.broad-section-text { white-space: pre-wrap; word-break: break-word; line-height: 1.65; }
+.broad-section-not_found .broad-section-text,
+.broad-section-not_searched .broad-section-text,
+.broad-section-unverified .broad-section-text { color: var(--muted); }
+.broad-coverage { border-top: 1px solid var(--line); padding-top: 0.7rem; min-width: 0; }
+.broad-coverage-heading { margin: 0 0 0.3rem; font-size: 0.95rem; }
+.broad-coverage-note {
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.65;
+}
+.turn-decline .broad-sections { margin-top: 0.7rem; }
+.turn-decline .broad-section-heading { font-size: 0.925rem; }
+
 .turn-error {
   padding: 0.7rem 0.9rem;
   border-radius: 10px;

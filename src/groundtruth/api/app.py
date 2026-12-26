@@ -31,6 +31,15 @@ from groundtruth.generation import (
     build_grounded_prompt,
     verify_self_contained_citations,
 )
+from groundtruth.generation.broad import (
+    MAX_BROAD_DOCUMENTS,
+    coverage_note,
+    detect_broad_question,
+    not_found_section_text,
+    not_searched_section_text,
+    sub_question,
+    unverified_section_text,
+)
 from groundtruth.generation.declines import (
     ClosestPassage,
     build_decline,
@@ -171,6 +180,35 @@ class PartialInfo(BaseModel):
     not_found_parts: list[str] = Field(default_factory=list)
 
 
+class BroadSectionInfo(BaseModel):
+    """Issue #71: one labelled sub-question of a broad answer — the
+    document it sectioned, its status (``answered`` with verified
+    citations, ``not_found`` when the document has no supporting
+    evidence, ``unverified`` when a draft section was withheld), and
+    the section text. Not-found/unverified text is server-written;
+    the model is never asked to summarise a document that does not
+    cover the topic."""
+
+    document_id: str
+    title: str
+    sub_question: str
+    status: str
+    text: str
+    citations: list[EvidenceItem] = Field(default_factory=list)
+
+
+class BroadInfo(BaseModel):
+    """Issue #71 broad answer structure: the topic, one sub-headed
+    section per searched document, and the explicit "what this does
+    not cover" note. Travels with ANSWERED/PARTIAL broad answers and
+    with broad declines, so the UI renders sections instead of one
+    flat summary."""
+
+    topic: str
+    sections: list[BroadSectionInfo] = Field(default_factory=list)
+    coverage_note: str
+
+
 class ScopeInfo(BaseModel):
     """Issue #70 scope header data: which documents this response
     actually searched, restated on every answer/decline/guidance so a
@@ -203,6 +241,7 @@ class QueryResponse(BaseModel):
     coverage: list[CoverageItem] = Field(default_factory=list)
     decline: DeclineInfo | None = None
     partial: PartialInfo | None = None
+    broad: BroadInfo | None = None
 
 
 class DocumentListItem(BaseModel):
@@ -608,6 +647,7 @@ def _decline_response(
     closest_hit=None,
     all_documents: bool = True,
     excluded_titles=(),
+    broad: BroadInfo | None = None,
 ) -> QueryResponse:
     """Issue #69: every abstention is a structured decline — plain
     message, documents searched, closest below-bar passage if any,
@@ -649,6 +689,7 @@ def _decline_response(
             ),
             suggestions=list(decline.suggestions),
         ),
+        broad=broad,
     )
 
 
@@ -689,6 +730,364 @@ def _coverage_items(hits) -> list[CoverageItem]:
             counts.items(), key=lambda item: (-item[1], titles[item[0]] or item[0])
         )
     ]
+
+
+def _broad_query_response(
+    *,
+    request: QueryRequest,
+    topic: str,
+    subject: str | None = None,
+    session_factory,
+    scope_ids: list[str],
+    run_search,
+    generation_provider,
+) -> QueryResponse | None:
+    """Issue #71: answer a topic-scoped broad question as labelled
+    per-document sub-questions, never one flat summary.
+
+    Decomposition is deterministic: one sub-question per document in
+    scope (at most ``MAX_BROAD_DOCUMENTS``), each retrieved and
+    dense-gated on its own, each generated and citation-verified on
+    its own evidence. Documents without supporting evidence get a
+    server-written not-found section and are never sent to the model;
+    a section whose draft fails verification is withheld, not shown.
+    Scope (#70) is structural: sections exist only for selected (or,
+    unscoped, stored) documents, and each section searches exactly
+    its own document, so no section can cite outside the selection.
+
+    Returns ``None`` when there is nothing searchable to section
+    (empty library, or every selected document still processing) so
+    the normal path produces its honest empty/processing decline.
+    """
+    stored = store.list_documents(session_factory)
+    excluded_titles: list[str] = []
+    if scope_ids:
+        by_id = {doc.document_id: doc for doc in stored}
+        candidates = [by_id[doc_id] for doc_id in scope_ids if doc_id in by_id]
+        missing = [doc_id for doc_id in scope_ids if doc_id not in by_id]
+        if missing:
+            known_titles = store.document_titles(session_factory, missing)
+            excluded_titles = _clean_titles(
+                [known_titles.get(doc_id) or "Untitled document" for doc_id in missing]
+            )
+    else:
+        candidates = stored
+        # Library-wide sections must not silently omit a document
+        # still processing: name it as not searched yet, exactly as
+        # the scoped path does (issue #70 honesty invariant).
+        excluded_titles = _clean_titles(
+            store.incomplete_document_titles(session_factory)
+        )
+    if subject is not None:
+        # A named subject ("what does alpha say about ...?") sections
+        # only that document; a subject matching no stored title in
+        # scope (a person, an unselected document) stays on the
+        # normal path instead of silently sectioning everything.
+        wanted = " ".join(subject.split()).lower()
+        matched = [
+            doc
+            for doc in candidates
+            if " ".join((doc.title or "").split()).lower() == wanted
+        ]
+        if not matched:
+            return None
+        candidates = matched[:1]
+        excluded_titles = []
+    if not candidates:
+        return None
+    sectioned = candidates[:MAX_BROAD_DOCUMENTS]
+    unsectioned_count = len(candidates) - len(sectioned)
+    # Bound total evidence and cost: sections share the requested
+    # top_k, and there are at most MAX_BROAD_DOCUMENTS embedding and
+    # generation calls (free-tier quota, see broad.py).
+    per_section_top_k = max(1, request.top_k // len(sectioned))
+
+    sections: list[BroadSectionInfo] = []
+    outcomes = []
+    pending: list[tuple[int, object]] = []
+    for doc in sectioned:
+        title = (_clean_titles([doc.title]) or ["Untitled document"])[0]
+        question = sub_question(title, topic)
+        # Retrieval and generation ask about the topic only: the
+        # stored title is uploader-controlled text, so it stays in
+        # the evidence blocks' Source line (DATA region) and out of
+        # the embedded query and the prompt's question region, where
+        # a long or instruction-shaped title could sink the dense
+        # gate or steer the model. The labelled sub-question is the
+        # display heading.
+        outcome = run_search(
+            f"What does the document say about {topic}?",
+            per_section_top_k,
+            [doc.document_id],
+        )
+        outcomes.append(outcome)
+        if outcome.sufficient:
+            pending.append((len(sections), outcome))
+            sections.append(
+                BroadSectionInfo(
+                    document_id=doc.document_id,
+                    title=title,
+                    sub_question=question,
+                    status="answered",
+                    text="",
+                )
+            )
+        elif outcome.kind in {"no_embeddings", "no_chunks", "processing", "empty"}:
+            # Never actually searched: saying "no evidence was found"
+            # would be false. Named as not searched yet instead.
+            sections.append(
+                BroadSectionInfo(
+                    document_id=doc.document_id,
+                    title=title,
+                    sub_question=question,
+                    status="not_searched",
+                    text=not_searched_section_text(title, topic),
+                )
+            )
+        else:
+            sections.append(
+                BroadSectionInfo(
+                    document_id=doc.document_id,
+                    title=title,
+                    sub_question=question,
+                    status="not_found",
+                    text=not_found_section_text(title, topic),
+                )
+            )
+    searched_titles = [
+        section.title for section in sections if section.status != "not_searched"
+    ]
+    not_searched_titles = [
+        section.title for section in sections if section.status == "not_searched"
+    ]
+    all_documents = (
+        not scope_ids
+        and subject is None
+        and unsectioned_count == 0
+        and not excluded_titles
+        and not not_searched_titles
+    )
+
+    answered_hits = []
+    seen_chunk_ids: set[str] = set()
+    citations: list[EvidenceItem] = []
+    cited_ids: set[str] = set()
+    not_found_labels: list[str] = []
+    if pending and generation_provider is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Answer generation is not configured: GEMINI_API_KEY is not set.",
+        )
+    for index, outcome in pending:
+        section = sections[index]
+        hits = list(outcome.hits)
+        prompt = build_grounded_prompt(
+            f"What does the document say about {topic}?", 
+            [
+                EvidencePassage(
+                    chunk_id=hit.result.chunk.chunk_id,
+                    text=hit.result.chunk.text,
+                    title=hit.title,
+                    page=hit.result.chunk.page_start,
+                )
+                for hit in hits
+            ],
+        )
+        try:
+            draft = generation_provider.generate(prompt)
+        except GenerationError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        split = extract_not_found_parts(draft)
+        labels = sanitize_not_found_labels(split.not_found, request.question)
+        if not split.valid or (not split.body and not split.not_found):
+            logger.warning(
+                "Broad section draft for %s withheld (malformed or empty).",
+                section.title,
+            )
+            section.status = "unverified"
+            section.text = unverified_section_text(section.title, topic)
+            continue
+        if not split.body:
+            # The model found nothing it could support in this
+            # document despite the gate: a not-found section, with
+            # its validated labels in the coverage note.
+            section.status = "not_found"
+            section.text = not_found_section_text(section.title, topic)
+            not_found_labels.extend(labels)
+            continue
+        verification = verify_self_contained_citations(
+            split.body,
+            {
+                hit.result.chunk.chunk_id: EvidenceChunk(
+                    chunk_id=hit.result.chunk.chunk_id,
+                    title=hit.title,
+                    page_start=hit.result.chunk.page_start,
+                    page_end=hit.result.chunk.page_end,
+                    text=hit.result.chunk.text,
+                )
+                for hit in hits
+            },
+        )
+        if not verification.ok:
+            logger.warning(
+                "Broad section citation verification failed for %s: %s",
+                section.title,
+                verification.reason,
+            )
+            section.status = "unverified"
+            section.text = unverified_section_text(section.title, topic)
+            continue
+        # Labels travel in the coverage note and partial info, not
+        # duplicated inside the section text as well.
+        section.text = split.body
+        not_found_labels.extend(labels)
+        evidence_by_id = {item.chunk_id: item for item in _evidence_items(hits)}
+        section.citations = [
+            evidence_by_id[chunk_id] for chunk_id in verification.cited_ids
+        ]
+        for hit in hits:
+            if hit.result.chunk.chunk_id not in seen_chunk_ids:
+                seen_chunk_ids.add(hit.result.chunk.chunk_id)
+                answered_hits.append(hit)
+        for item in section.citations:
+            if item.chunk_id not in cited_ids:
+                cited_ids.add(item.chunk_id)
+                citations.append(item)
+
+    deduped_labels: list[str] = []
+    for label in not_found_labels:
+        if label.lower() not in {item.lower() for item in deduped_labels}:
+            deduped_labels.append(label)
+    note = coverage_note(
+        topic=topic,
+        not_found_titles=[s.title for s in sections if s.status == "not_found"],
+        unverified_titles=[s.title for s in sections if s.status == "unverified"],
+        excluded_titles=excluded_titles + not_searched_titles,
+        unsectioned_count=unsectioned_count,
+        not_found_labels=deduped_labels[:3],
+        scoped=bool(scope_ids),
+    )
+    broad = BroadInfo(topic=topic, sections=sections, coverage_note=note)
+    answered = [section for section in sections if section.status == "answered"]
+
+    def broad_decline(kind, searched, closest_hit=None):
+        response = _decline_response(
+            question=request.question,
+            kind=kind,
+            searched_titles=searched,
+            closest_hit=closest_hit,
+            all_documents=all_documents,
+            excluded_titles=(
+                excluded_titles + not_searched_titles
+                if searched_titles
+                else excluded_titles
+            ),
+            broad=broad,
+        )
+        if response.decline is not None:
+            # Never suggest re-asking a sub-question that was just
+            # declined section by section.
+            asked = {section.sub_question for section in sections}
+            suggestions = [
+                item for item in response.decline.suggestions if item not in asked
+            ]
+            if len(suggestions) < 2:
+                suggestions.append(
+                    "Ask about one specific fact, name, date, or page "
+                    "instead of the whole topic."
+                )
+            response.decline.suggestions = suggestions[:3]
+        return response
+
+    if not answered:
+        if pending:
+            kind = (
+                "verification_failed"
+                if any(s.status == "unverified" for s in sections)
+                else "not_found"
+            )
+            return broad_decline(kind, searched_titles)
+        if not searched_titles:
+            # Nothing was actually searched (no embeddings / no
+            # searchable text anywhere): the decline names the
+            # documents as not searched yet, never as searched.
+            kind = outcomes[0].kind if outcomes else "no_embeddings"
+            return broad_decline(kind, not_searched_titles)
+        closest_outcome = max(
+            outcomes,
+            key=lambda outcome: (
+                outcome.best_dense_score
+                if outcome.best_dense_score is not None
+                else float("-inf")
+            ),
+        )
+        logger.info(
+            "Broad query abstained (%s): %s",
+            closest_outcome.kind,
+            closest_outcome.reason,
+        )
+        if not_searched_titles:
+            # Searched documents came up short AND others could not
+            # be searched: neither plain wording alone is true.
+            return broad_decline(
+                "partially_unsearchable",
+                searched_titles,
+                closest_hit=closest_outcome.closest_hit,
+            )
+        return broad_decline(
+            closest_outcome.kind,
+            searched_titles,
+            closest_hit=closest_outcome.closest_hit,
+        )
+
+    is_partial = (
+        len(answered) < len(sections)
+        or bool(deduped_labels)
+        or unsectioned_count > 0
+        or bool(excluded_titles)
+    )
+    total_documents = len(sections) + unsectioned_count + len(excluded_titles)
+    # The assembled answer keeps the sub-headings and the coverage
+    # note inside the text itself, so a copy-paste keeps the labelled
+    # structure and the honest boundary.
+    answer = "\n\n".join(
+        f"## {section.sub_question}\n{section.text}" for section in sections
+    ) + f"\n\n{note}"
+    return QueryResponse(
+        decision="PARTIAL" if is_partial else "ANSWERED",
+        message=(
+            f'Answered about "{topic}" in {len(answered)} of '
+            f"{total_documents} document(s); every citation was "
+            "verified against the retrieved evidence."
+        ),
+        evidence=_evidence_items(answered_hits),
+        answer=answer,
+        citations=citations,
+        coverage=_coverage_items(answered_hits),
+        scope=_scope_info(
+            searched_titles,
+            all_documents=all_documents,
+            excluded_titles=excluded_titles + not_searched_titles,
+        ),
+        partial=(
+            PartialInfo(
+                answered_parts=[s.sub_question for s in answered],
+                not_found_parts=[
+                    s.sub_question for s in sections if s.status != "answered"
+                ]
+                + [f"{title} (not searched yet)" for title in excluded_titles]
+                + (
+                    [f"{unsectioned_count} more document(s) not sectioned"]
+                    if unsectioned_count
+                    else []
+                )
+                + deduped_labels[:3],
+            )
+            if is_partial
+            else None
+        ),
+        broad=broad,
+    )
 
 
 @app.post("/api/v1/query", response_model=QueryResponse)
@@ -769,14 +1168,14 @@ def query(
             detail="Embeddings are not configured: GEMINI_API_KEY is not set.",
         )
 
-    def run_search(text: str, top_k: int):
+    def run_search(text: str, top_k: int, doc_ids=None):
         try:
             return retrieval_service.search(
                 session_factory,
                 embedding_provider,
                 text,
                 top_k=top_k,
-                document_ids=scope_ids or None,
+                document_ids=(scope_ids if doc_ids is None else doc_ids) or None,
             )
         except retrieval_service.UnknownDocumentError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -791,6 +1190,27 @@ def query(
     # support. A single-part question takes the original path below
     # with exactly one search, as before.
     parts = split_question_parts(request.question)
+    # Issue #71: a topic-scoped broad question ("what does this say
+    # about X?") is decomposed into labelled per-document
+    # sub-questions instead of one flat summary. Only single-part
+    # questions route here — a visibly compound question keeps the
+    # #69 split below, and specific questions never match the broad
+    # shapes. Returns None when nothing is searchable to section, so
+    # the normal path's empty/processing decline still applies.
+    if len(parts) == 1:
+        broad_question = detect_broad_question(request.question)
+        if broad_question is not None:
+            broad_response = _broad_query_response(
+                request=request,
+                topic=broad_question.topic,
+                subject=broad_question.subject,
+                session_factory=session_factory,
+                scope_ids=scope_ids,
+                run_search=run_search,
+                generation_provider=generation_provider,
+            )
+            if broad_response is not None:
+                return broad_response
     # Bound total evidence: a compound question shares the requested
     # top_k across its parts instead of multiplying it (and with it
     # the generation prompt) by the part count.

@@ -372,6 +372,16 @@ _MESSAGES = {
         "No authorized evidence store is configured; GroundTruth "
         "will not fabricate an answer."
     ),
+    # Issue #71: some documents could not be searched at all while
+    # the searched ones came up short. Neither the weak-evidence nor
+    # the no-embeddings wording alone would be true.
+    "partially_unsearchable": (
+        "Some of your documents could not be searched yet, and the "
+        "ones that were searched did not contain enough evidence to "
+        "answer that question. I won't guess — try again once every "
+        "document has finished processing, or ask a narrower "
+        "question."
+    ),
     "not_found": (
         "I searched your documents, but what you asked about was "
         "not found in your documents, so there is no grounded "

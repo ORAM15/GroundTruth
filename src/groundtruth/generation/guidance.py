@@ -110,4 +110,8 @@ def guidance_examples(titles: list[str], limit: int = 3) -> list[str]:
     """Example questions as templates derived from stored titles only.
     The ellipsis marks the slot the user must fill with a topic — the
     examples assert nothing about any document's content."""
-    return [f'What does "{title}" say about ...?' for title in titles[:limit]]
+    cleaned = [
+        re.sub(r'[\[\]"<>]', "", " ".join(title.split())).strip()
+        for title in titles[:limit]
+    ]
+    return [f'What does "{title}" say about ...?' for title in cleaned if title]

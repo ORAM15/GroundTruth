@@ -139,7 +139,7 @@ def _clean_topic(raw: str) -> str | None:
     # A second sentence inside the topic is an instruction or a new
     # question riding along, not part of an overview topic; markup
     # brackets likewise never belong in a server-echoed topic.
-    if re.search(r"[.!;<>]", topic):
+    if re.search(r"[.!;<>\[\](){}:]", topic):
         return None
     # A topic carrying an internal id is a lookup, not an overview;
     # the normal path handles it (and declines redact internals).

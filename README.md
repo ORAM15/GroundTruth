@@ -112,9 +112,12 @@ echoed in reasons.
   at which abstention accuracy on unanswerable cases reached 100% while
   answered-rate on answerable cases stayed at 100%. Honest caveat: that
   sweep ran against deterministic lexical evaluation doubles, not Gemini
-  embeddings, so 0.35 is a validated mechanism with an uncalibrated
-  production value — live re-measurement with the `--live` harness is still
-  outstanding before the default is treated as production-calibrated.
+  embeddings. Issue #84 measured it live and black-box against the
+  deployed demo (real Gemini, synthetic calibration document, 48 cases
+  plus distractor/repeat/compound arms;
+  `docs/evaluation/CALIBRATION_ADVERSARIAL_84.md`):
+  answerable questions scored 0.739–0.888, absent questions 0.472–0.576, and near-miss questions 0.655–0.869 — overlapping answerable, so no threshold separates them and 0.35 is kept; all 40 negative questions abstained post-gate (model decline or citation-verification failure), none at the gate. Exact-score re-measurement is available
+  locally via `python -m groundtruth.evaluation.calibration --live`.
 - **Pure citation verification, not model self-checking.** After generation,
   code — not the model — checks that every citation resolves to retrieved
   evidence. Unverified answer text is never returned, and abstention paths
@@ -123,8 +126,12 @@ echoed in reasons.
 - **Prompt-injection defence is a boundary, not a filter.** Retrieved
   documents are untrusted data: the prompt marks them as DATA blocks and
   explicitly orders the model to ignore instructions inside them. No
-  claim is made that this is unbreakable — GT-5's adversarial cases are
-  the honest measure of it, and they are the known weak spot (see below).
+  claim is made that this is unbreakable. Issue #84 expanded the
+  adversarial set to 62 hostile-model/gate cases in CI
+  (`tests/test_gt84_adversarial_calibration.py`) and fixed the holes a
+  pre-PR adversarial review confirmed (uncited-entity smuggling,
+  trivial quotes, forged evidence blocks, gate laundering); the honest
+  limits are listed in `docs/evaluation/CALIBRATION_ADVERSARIAL_84.md`.
 - **Single modular app, no queue service.** Async ingestion runs as
   FastAPI background tasks in the same process, not a separate worker or
   broker. That keeps the free-tier footprint at one service. A restart
@@ -150,7 +157,11 @@ generation doubles, not Gemini):
 These numbers validate the pipeline mechanism (gating, ranking, citation
 enforcement, scoring), not production behaviour with Gemini. They must not
 be quoted as production accuracy. The full report, including its
-limitations, is in `docs/evaluation/GT5_EVALUATION_REPORT.md`.
+limitations, is in `docs/evaluation/GT5_EVALUATION_REPORT.md`. The #84
+follow-up (62 adversarial gate cases with doubles, plus live-Gemini
+black-box calibration on synthetic documents) is in
+`docs/evaluation/CALIBRATION_ADVERSARIAL_84.md`, with local-double and
+live numbers kept explicitly separate.
 
 ## Architecture boundary
 

@@ -144,7 +144,14 @@ def ensure_extensions(engine) -> None:
 
 
 def create_session_factory(database_url: str):
-    engine = create_engine(normalize_database_url(database_url), pool_pre_ping=True)
+    # pool_pre_ping discards dead connections on checkout; pool_recycle
+    # additionally retires connections before hosted Postgres (Neon
+    # autosuspend) can strand them (issue #86).
+    engine = create_engine(
+        normalize_database_url(database_url),
+        pool_pre_ping=True,
+        pool_recycle=300,
+    )
     if engine.dialect.name == "sqlite":
         # SQLite does not enforce foreign keys unless asked, per connection.
         # Postgres (production) always enforces them, so turn enforcement on

@@ -8,10 +8,20 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, UploadFile
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sqlalchemy import text as sql_text
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from groundtruth.domain.models import Document
 from groundtruth.evidence import jobs, store
@@ -436,10 +446,46 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+@app.exception_handler(PoolTimeoutError)
+async def _store_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """Issue #86: a connection-level evidence-store failure is a
+    temporary outage, not a server bug — answer an honest 503 with a
+    plain message instead of a bare 500. Only the exception class is
+    logged: driver messages can carry connection details. Programming
+    errors (integrity, data, ...) are deliberately not caught here."""
+    logger.error(
+        "Evidence store unavailable on %s %s: %s",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "The document store is temporarily unavailable. "
+                "Please try again in a few minutes."
+            )
+        },
+    )
+
+
 @app.get("/ready")
-def ready() -> dict[str, str]:
-    if not os.getenv("DATABASE_URL"):
+def ready(
+    session_factory: Annotated[Any, Depends(get_session_factory)],
+) -> dict[str, str]:
+    """Readiness means the evidence store actually answers (issue
+    #86): checking only that DATABASE_URL is set reported ready
+    while every DB-backed endpoint was failing."""
+    if session_factory is None:
         raise HTTPException(status_code=503, detail="Evidence store is not configured.")
+    session = session_factory()
+    try:
+        session.execute(sql_text("SELECT 1"))
+    finally:
+        session.close()
     return {"status": "ready"}
 
 

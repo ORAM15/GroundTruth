@@ -84,6 +84,16 @@ class IngestionJobRow(Base):
     chunks_done: Mapped[int] = mapped_column(Integer, default=0)
     chunks_total: Mapped[int] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
+    # Issue #82 retry bookkeeping. Additive columns: existing Neon rows
+    # get retry_count=0 / last_retry_at=NULL from ensure_additive_columns
+    # below (create_all alone cannot add columns to a deployed table).
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_retry_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Ownership token for the current attempt (#82): only the worker
+    # holding this token may write progress/terminal status, so a
+    # stale worker from a previous attempt cannot overwrite a newer
+    # attempt's state.
+    attempt_token: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
@@ -148,4 +158,49 @@ def create_session_factory(database_url: str):
 
     ensure_extensions(engine)
     Base.metadata.create_all(engine)
+    ensure_additive_columns(engine)
     return sessionmaker(bind=engine), engine
+
+
+# Columns added after the first deployment (issue #82). Each entry is
+# (table, column, DDL type + default). Only ever additive and nullable
+# or defaulted, so old code can run against the migrated schema and
+# existing rows keep working — no destructive migration, and deploy
+# order is simply: new code starts, migrates, then serves requests
+# (the lifespan handler builds the session factory before traffic).
+_ADDITIVE_COLUMNS = (
+    ("ingestion_jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("ingestion_jobs", "last_retry_at", "TIMESTAMP"),
+    ("ingestion_jobs", "attempt_token", "VARCHAR(64)"),
+)
+
+
+def ensure_additive_columns(engine) -> None:
+    """Add post-deployment columns to existing tables, idempotently.
+
+    ``create_all`` creates missing tables but never alters existing
+    ones, so a deployed Neon database would otherwise lack the #82
+    retry columns and every job query would fail. Postgres gets
+    ``ADD COLUMN IF NOT EXISTS``; SQLite (tests/dev) is checked via
+    PRAGMA first. Safe to run on every startup.
+    """
+    with engine.begin() as connection:
+        for table, column, ddl in _ADDITIVE_COLUMNS:
+            if engine.dialect.name == "postgresql":
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {table} "
+                        f"ADD COLUMN IF NOT EXISTS {column} {ddl}"
+                    )
+                )
+            elif engine.dialect.name == "sqlite":
+                existing = {
+                    row[1]
+                    for row in connection.execute(
+                        text(f"PRAGMA table_info({table})")
+                    )
+                }
+                if existing and column not in existing:
+                    connection.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+                    )

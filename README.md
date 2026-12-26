@@ -48,11 +48,20 @@ PDF upload
 ```
 
 Large documents take a different ingestion path: uploads over 100 chunks
-return `202` plus an ingestion job, and a background worker embeds and saves
-in slices of ≤100 chunks under a quota pacer (≤100 embedded items per 60s,
-matching the Gemini free-tier limit). Processing and failed documents are
-excluded from retrieval and listed labelled as processing/failed, never as
-stored. See GT-11 (issue #49).
+stage every chunk row in Postgres, return `202` plus an ingestion job, and
+a background worker embeds the missing slices (≤100 chunks each) under one
+process-wide quota pacer shared by all workers (≤100 embedded items per
+60s across ingestion workers, matching the Gemini free-tier limit; retries book
+quota too). Transient provider failures (429/5xx/transport) retry with
+backoff. Processing and failed documents are excluded from retrieval and
+listed labelled as processing/failed, never as stored. If the service
+restarts mid-ingestion, startup recovery marks the job honestly
+interrupted and keeps the staged chunks + completed slices: **Retry**
+(`POST /api/v1/documents/{id}/ingestion/retry`, also a button in the
+library) or a re-upload resumes only the missing slices — completed work
+is never re-embedded. Retry is atomic (one worker), capped per job and
+cooled down, since the demo has no login. See GT-11 (issue #49) and
+issue #82.
 
 ### Ingestion states and size policy (issue #80)
 
@@ -69,7 +78,7 @@ rows, and extraction proof (`pages`, `pages_with_text`, `chunk_count`).
 | State | Meaning |
 |---|---|
 | `stored` / `duplicate` | Searchable; a duplicate (same extracted text) writes nothing and says so |
-| `processing` / `failed` (list) | Job running or failed/interrupted; not searchable, re-upload to retry |
+| `processing` / `failed` (list) | Job running or failed/interrupted; not searchable. Failed rows carry `retryable` when staged chunks allow Retry-resume, else re-upload to retry |
 | `unsupported_type` / `not_a_pdf` | Not a PDF upload / no PDF header in the bytes |
 | `empty_file` | 0 bytes |
 | `file_too_large` / `too_many_pages` / `too_many_chunks` | Over the 25 MB / 2,000-page / 10,000-passage policy |
@@ -118,9 +127,10 @@ echoed in reasons.
   the honest measure of it, and they are the known weak spot (see below).
 - **Single modular app, no queue service.** Async ingestion runs as
   FastAPI background tasks in the same process, not a separate worker or
-  broker. That keeps the free-tier footprint at one service, at the cost
-  that a `processing` job does not survive an instance restart — a known
-  follow-up, not a hidden one (see the portfolio pack).
+  broker. That keeps the free-tier footprint at one service. A restart
+  still kills the in-process worker, but job state and staged chunks live
+  in Postgres: startup recovery marks the job interrupted (never stuck
+  `processing`) and Retry resumes the missing slices (#82).
 - **No login on the demo, by design for v1.** Anyone with the demo link can
   see the documents list. Personal files should not be uploaded to it.
 

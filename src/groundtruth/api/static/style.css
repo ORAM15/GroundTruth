@@ -383,6 +383,16 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .doc-reason { color: var(--muted); font-size: 0.85rem; margin-top: 0.2rem; word-break: break-word; }
 .doc-card-not-searchable { cursor: default; }
 
+/* Issue #82: resumable-retry action on failed rows; comfortable
+ * touch target, wraps inside the side column on narrow screens. */
+.doc-retry-button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.85rem;
+  min-height: 2rem;
+}
+
 .empty-state { color: var(--muted); }
 
 /* ---------------- conversation ---------------- */

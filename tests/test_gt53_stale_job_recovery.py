@@ -67,7 +67,7 @@ class KillerEmbeddingProvider:
     """Embeds the first slice, then dies mid-job like a killed process."""
 
     provider_name = "fake-provider"
-    model_name = "fake-killer-v1"
+    model_name = "fake-constant-v1"  # same model as healthy provider: resume proof
 
     def __init__(self) -> None:
         self.calls = 0
@@ -189,26 +189,27 @@ def test_interrupted_large_job_recovers_and_reuploads_complete(client, monkeypat
     status = test_client.get(f"/api/v1/documents/{document_id}/ingestion").json()
     assert status["status"] == "processing"
     counts = _row_counts(factory)
-    assert counts["chunks"] == 100  # slice 0 committed, then death
+    # Issue #82: all chunks staged before embedding; slice 0 embedded.
+    assert counts["chunks"] == 250
     assert counts["embeddings"] == 100
     # Issue #80: listed labelled processing, never as stored.
     listed = test_client.get("/api/v1/documents").json()
     assert [row["status"] for row in listed] == ["processing"]
 
-    # Startup recovery: partial rows removed, job failed/retryable.
+    # Startup recovery: job failed/retryable, staged rows kept (#82).
     assert jobs.recover_stale_processing_jobs(factory) == 1
     status = test_client.get(f"/api/v1/documents/{document_id}/ingestion").json()
     assert status["status"] == "failed"
     assert status["error"].startswith(jobs.INTERRUPTED_ERROR_PREFIX)
     counts = _row_counts(factory)
-    assert counts["documents"] == 0
-    assert counts["chunks"] == 0
-    assert counts["embeddings"] == 0
+    assert counts["documents"] == 1
+    assert counts["chunks"] == 250
+    assert counts["embeddings"] == 100
     assert counts["jobs"] == 1  # the failed job row is kept, by design
 
-    # Re-upload with a healthy provider: a fresh worker ingests the
-    # FULL document — not the partial 100 chunks a naive retry would
-    # have mistaken for a complete duplicate.
+    # Re-upload with a healthy provider: the worker resumes the
+    # missing slices and completes the FULL document — never marking
+    # the partial 100 embedded chunks as a complete duplicate.
     app.dependency_overrides[get_embedding_provider] = lambda: ConstantEmbeddingProvider()
     response = upload(test_client, BIG_PDF, filename="big.pdf")
     assert response.status_code == 202

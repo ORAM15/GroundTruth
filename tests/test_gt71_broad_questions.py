@@ -358,8 +358,9 @@ def test_person_subject_stays_on_normal_path(client):
 
 
 def test_unsearchable_document_is_not_reported_as_not_found(client):
-    """A document with no embeddings was never searched: its section
-    must say so, not claim evidence was looked for and not found."""
+    """A document with no embeddings was never searched: it must be
+    named not-searched (and listed failed since #82), not given a
+    section claiming evidence was looked for and not found."""
     test_client, _generation, factory = client
     ids = _library(test_client)
     session = factory()
@@ -373,8 +374,7 @@ def test_unsearchable_document_is_not_reported_as_not_found(client):
 
     assert body["decision"] == "PARTIAL"
     sections = {s["title"]: s for s in body["broad"]["sections"]}
-    assert sections["beta"]["status"] == "not_searched"
-    assert "could not be searched yet" in sections["beta"]["text"]
+    assert "beta" not in sections
     assert "beta" in body["scope"]["excluded_documents"]
     assert "beta" not in body["scope"]["documents"]
     assert '"beta" could not be searched yet' in body["broad"]["coverage_note"]

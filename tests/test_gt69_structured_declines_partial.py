@@ -278,7 +278,8 @@ def test_not_found_only_draft_declines(client):
     body = ask(test_client, RELEVANT).json()
     assert body["decision"] == "ABSTAIN"
     assert body["answer"] is None
-    assert "not found in your documents" in body["message"]
+    # Issue #84: evidence WAS found; the draft was unsupported.
+    assert "no answer could be supported" in body["message"]
     assert body["decline"]["documents_in_scope"] == ["notes"]
     _assert_no_internals(body)
 

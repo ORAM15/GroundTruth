@@ -1342,6 +1342,24 @@ def _evidence_items(hits) -> list[EvidenceItem]:
     ]
 
 
+def _cited_dense_gate_ok(hits, cited_ids) -> bool:
+    """Issue #84: the dense gate is corpus-level (best score in
+    scope), but an answer must rest on at least one cited chunk that
+    itself clears the gate when its score is known. Otherwise a
+    strong chunk elsewhere in scope could launder citations to
+    below-bar lexical hits the gate never approved. Citations with
+    unknown dense scores (legacy unembedded rows) do not fail this
+    check on their own — absence of a score is not evidence against.
+    """
+    threshold = retrieval_service.min_evidence_score()
+    scores = [
+        hit.dense_score
+        for hit in hits
+        if hit.result.chunk.chunk_id in cited_ids and hit.dense_score is not None
+    ]
+    return not scores or any(score >= threshold for score in scores)
+
+
 def _coverage_items(hits) -> list[CoverageItem]:
     """Per-document chunk counts over an evidence set (issue #67),
     recomputed from the hits actually returned so a merged partial
@@ -1562,11 +1580,12 @@ def _broad_query_response(
             section.text = unverified_section_text(section.title, topic)
             continue
         if not split.body:
-            # The model found nothing it could support in this
-            # document despite the gate: a not-found section, with
-            # its validated labels in the coverage note.
-            section.status = "not_found"
-            section.text = not_found_section_text(section.title, topic)
+            # The gate found evidence in this document but the model
+            # produced no supported draft. Saying "no evidence was
+            # found" would be false (issue #84): this is an unverified
+            # section, with its validated labels in the coverage note.
+            section.status = "unverified"
+            section.text = unverified_section_text(section.title, topic)
             not_found_labels.extend(labels)
             continue
         verification = verify_self_contained_citations(
@@ -1581,7 +1600,18 @@ def _broad_query_response(
                 )
                 for hit in hits
             },
+            question=f"What does the document say about {topic}?",
         )
+        if verification.ok and not _cited_dense_gate_ok(
+            hits, set(verification.cited_ids)
+        ):
+            logger.warning(
+                "Broad section for %s cited only below-gate chunks.",
+                section.title,
+            )
+            section.status = "unverified"
+            section.text = unverified_section_text(section.title, topic)
+            continue
         if not verification.ok:
             logger.warning(
                 "Broad section citation verification failed for %s: %s",
@@ -1954,12 +1984,21 @@ def query(
     # part order. For a single-part question this is the outcome's
     # hit list unchanged.
     hits = []
-    seen_chunk_ids: set[str] = set()
+    hit_index_by_chunk: dict[str, int] = {}
     for _part, outcome in supported:
         for hit in outcome.hits:
-            if hit.result.chunk.chunk_id in seen_chunk_ids:
+            chunk_id = hit.result.chunk.chunk_id
+            if chunk_id in hit_index_by_chunk:
+                # Same chunk retrieved for two parts: keep the hit
+                # with the higher dense score (issue #84) — the
+                # chunk cleared the gate for that part, and the
+                # cited-chunk gate must judge it by its best score,
+                # not by whichever part happened to surface it first.
+                existing = hits[hit_index_by_chunk[chunk_id]]
+                if (hit.dense_score or -1) > (existing.dense_score or -1):
+                    hits[hit_index_by_chunk[chunk_id]] = hit
                 continue
-            seen_chunk_ids.add(hit.result.chunk.chunk_id)
+            hit_index_by_chunk[chunk_id] = len(hits)
             hits.append(hit)
     hits = hits[: request.top_k]
     evidence = _evidence_items(hits)
@@ -2009,7 +2048,7 @@ def query(
         # never the draft text presented as an answer.
         return _decline_response(
             question=request.question,
-            kind="not_found" if split.not_found else "verification_failed",
+            kind="unsupported_draft" if split.not_found else "verification_failed",
             searched_titles=searched_titles,
             all_documents=not scope_ids,
             excluded_titles=excluded_titles,
@@ -2031,7 +2070,19 @@ def query(
             )
             for hit in hits
         },
+        question=request.question,
     )
+    if verification.ok and not _cited_dense_gate_ok(
+        hits, set(verification.cited_ids)
+    ):
+        logger.warning("Answer cited only below-gate chunks; withholding it.")
+        return _decline_response(
+            question=request.question,
+            kind="verification_failed",
+            searched_titles=searched_titles,
+            all_documents=not scope_ids,
+            excluded_titles=excluded_titles,
+        )
     if not verification.ok:
         # GT-51: the detailed reason names internal chunk ids — it is
         # developer detail, so it goes to the server log only. The

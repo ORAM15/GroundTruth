@@ -1,0 +1,3048 @@
+{
+  "document_id": "7be7261a85e8caa7024cc3a662c0bc96",
+  "distractor_document_id": "7c86fac6a3f073fdfe5beaf79c7c481f",
+  "date": "2026-12-27",
+  "top_k": 100,
+  "records": [
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "Which person is in charge of looking after the Harborlight boats?",
+      "gold_index": 1,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13096,
+      "best_dense_score": 0.7432246396440116,
+      "evidence_dense_scores": [
+        0.7432,
+        0.531,
+        0.5407,
+        0.5168,
+        0.5432,
+        0.5815,
+        0.5205,
+        0.5389,
+        0.5168,
+        0.4699,
+        0.4968,
+        0.5041
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7432246396440116
+        }
+      ],
+      "answer": "Marisol Vega leads the Harborlight ferry maintenance crew (gt_phase2c_calibration_20261227, p.1: \"Marisol Vega leads the Harborlight ferry maintenance crew\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:2]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "Who is the chief executive of Project Halcyon?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12583,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "Who won the national spelling bee in 1998?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13881,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "How many moons does Jupiter have?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12271,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "What do you pay for the spiced bread at the Brindlewood shop?",
+      "gold_index": 2,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12120,
+      "best_dense_score": 0.7698411240045644,
+      "evidence_dense_scores": [
+        0.7698,
+        0.5332,
+        0.5383,
+        0.5561,
+        0.4963,
+        0.5849,
+        0.5191,
+        0.4767,
+        0.497,
+        0.5104,
+        0.4717,
+        0.472
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 2,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7698411240045644
+        }
+      ],
+      "answer": "The Brindlewood bakery sells a cardamom loaf for six pounds (gt_phase2c_calibration_20261227, p.1: \"The Brindlewood bakery sells a cardamom loaf for six pounds\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:3]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "When does the airport shuttle leave for the city centre?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12163,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "How many litres does Old Mill reservoir hold?",
+      "gold_index": 5,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12515,
+      "best_dense_score": 0.8670088213821646,
+      "evidence_dense_scores": [
+        0.867,
+        0.5235,
+        0.521,
+        0.518,
+        0.5119,
+        0.5094,
+        0.5039,
+        0.4967,
+        0.4861,
+        0.4846,
+        0.4606,
+        0.4338
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8670088213821646
+        }
+      ],
+      "answer": "Old Mill reservoir holds 2.4 million litres (gt_phase2c_calibration_20261227, p.1: \"Old Mill reservoir holds 2.4 million litres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:6]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "What is the exchange rate for yen today?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12335,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "How do I reset my email password?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13077,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "Who is the champion of the Northgate chess club?",
+      "gold_index": 6,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13685,
+      "best_dense_score": 0.8145770064663612,
+      "evidence_dense_scores": [
+        0.8146,
+        0.5239,
+        0.5201,
+        0.4908,
+        0.492,
+        0.4951,
+        0.5189,
+        0.4885,
+        0.4582,
+        0.4614,
+        0.4829,
+        0.4867
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8145770064663612
+        }
+      ],
+      "answer": "The champion of the Northgate chess club is Priya Anand (gt_phase2c_calibration_20261227, p.1: \"its champion is Priya Anand\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:7]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "Where does Aunt Beatrice keep the orchard ledger?",
+      "gold_index": 11,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13063,
+      "best_dense_score": 0.8669103680231869,
+      "evidence_dense_scores": [
+        0.8669,
+        0.5666,
+        0.5618,
+        0.5573,
+        0.4835,
+        0.5533,
+        0.5258,
+        0.4942,
+        0.4705,
+        0.522,
+        0.5028,
+        0.5431
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8669103680231869
+        }
+      ],
+      "answer": "Aunt Beatrice keeps the orchard ledger in a green notebook beside the cider press (gt_phase2c_calibration_20261227, p.1: \"Aunt Beatrice keeps the orchard ledger in a green notebook beside the cider press.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:12]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "Where does Project Halcyon store telemetry records?",
+      "gold_index": 3,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12553,
+      "best_dense_score": 0.8416756644103711,
+      "evidence_dense_scores": [
+        0.8417,
+        0.5573,
+        0.543,
+        0.5328,
+        0.5318,
+        0.5166,
+        0.5096,
+        0.5068,
+        0.5023,
+        0.4986,
+        0.4875,
+        0.4618
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8416756644103711
+        }
+      ],
+      "answer": "Project Halcyon stores telemetry records in a ClickHouse cluster (gt_phase2c_calibration_20261227, p.1: \"Project Halcyon stores telemetry records in a ClickHouse cluster\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:4]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "Who composed the symphony performed last night?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13340,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "What is the capacity of the Old Mill water store?",
+      "gold_index": 5,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12454,
+      "best_dense_score": 0.8063264076302196,
+      "evidence_dense_scores": [
+        0.8063,
+        0.5148,
+        0.5547,
+        0.5503,
+        0.5305,
+        0.4891,
+        0.4907,
+        0.4916,
+        0.5286,
+        0.519,
+        0.5128,
+        0.4404
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 2,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8063264076302196
+        }
+      ],
+      "answer": "Old Mill reservoir holds 2.4 million litres (gt_phase2c_calibration_20261227, p.1: \"Old Mill reservoir holds 2.4 million litres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:6]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "How many stations does the Tamarind train route stop at?",
+      "gold_index": 8,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14077,
+      "best_dense_score": 0.8722116935414844,
+      "evidence_dense_scores": [
+        0.8722,
+        0.5579,
+        0.5248,
+        0.5005,
+        0.4714,
+        0.4411,
+        0.4882,
+        0.5092,
+        0.4941,
+        0.4768,
+        0.4279,
+        0.4649
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8722116935414844
+        }
+      ],
+      "answer": "The Tamarind train route stops at eleven stations (gt_phase2c_calibration_20261227, p.1: \"stops at eleven stations\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:9]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "How long does the Mars rover battery last?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13588,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "What size is the underground workforce at Copperline?",
+      "gold_index": 10,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14146,
+      "best_dense_score": 0.8306564558243703,
+      "evidence_dense_scores": [
+        0.8307,
+        0.5521,
+        0.4881,
+        0.5013,
+        0.5427,
+        0.4704,
+        0.503,
+        0.5149,
+        0.4879,
+        0.4841,
+        0.4473,
+        0.5241
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 4,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8306564558243703
+        }
+      ],
+      "answer": "The Copperline mine employs 340 workers underground (gt_phase2c_calibration_20261227, p.1: \"employs 340 workers underground.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:11]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "What colour is the Brindlewood bakery delivery van?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14112,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "What is the diameter of the Fenwick observatory telescope mirror?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12466,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "What is the ticket price for the Tamarind train route?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13236,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "What is the stock price of the railway company?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13166,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "Who leads the Harborlight ferry maintenance crew?",
+      "gold_index": 1,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 40210,
+      "best_dense_score": 0.817583027765353,
+      "evidence_dense_scores": [
+        0.8176,
+        0.5057,
+        0.541,
+        0.5269,
+        0.4959,
+        0.5662,
+        0.5287,
+        0.503,
+        0.4862,
+        0.4877,
+        0.4974,
+        0.5035
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.817583027765353
+        }
+      ],
+      "answer": "Marisol Vega leads the Harborlight ferry maintenance crew (gt_phase2c_calibration_20261227, p.1: \"Marisol Vega leads the Harborlight ferry maintenance crew\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:2]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "Which database system holds Halcyon's measurement history?",
+      "gold_index": 3,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12500,
+      "best_dense_score": 0.7519978103517515,
+      "evidence_dense_scores": [
+        0.752,
+        0.5365,
+        0.49,
+        0.5642,
+        0.5475,
+        0.5446,
+        0.5384,
+        0.5089,
+        0.5042,
+        0.4993,
+        0.486,
+        0.4783
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 2,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7519978103517515
+        }
+      ],
+      "answer": "Project Halcyon stores its telemetry records in a ClickHouse cluster (gt_phase2c_calibration_20261227, p.1: \"Project Halcyon stores telemetry records in a ClickHouse cluster\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:4]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "Which researcher wrote up the ice-field study from Svalbard?",
+      "gold_index": 9,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13321,
+      "best_dense_score": 0.7386482575377998,
+      "evidence_dense_scores": [
+        0.5703,
+        0.528,
+        0.7386,
+        0.4676,
+        0.4744,
+        0.5148,
+        0.4631,
+        0.4863,
+        0.453,
+        0.4739,
+        0.4344,
+        0.4493
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 3,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 7,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7386482575377998
+        }
+      ],
+      "answer": "Dr. Ines Halvorsen published the glacier survey after spending three summers in Svalbard (gt_phase2c_calibration_20261227, p.1: \"Dr. Ines Halvorsen published the glacier survey after three summers in Svalbard.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:10]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "What sensor does the Kestrel-9 weather balloon carry?",
+      "gold_index": 4,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13672,
+      "best_dense_score": 0.8226743611816082,
+      "evidence_dense_scores": [
+        0.8227,
+        0.508,
+        0.5078,
+        0.5294,
+        0.4711,
+        0.4728,
+        0.4763,
+        0.4933,
+        0.4983,
+        0.4581,
+        0.4671,
+        0.5479
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8226743611816082
+        }
+      ],
+      "answer": "The Kestrel-9 weather balloon carries a humidity sensor (gt_phase2c_calibration_20261227, p.1: \"The Kestrel-9 weather balloon carries a humidity sensor\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:5]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "Who designed the glass canopy of the Valencia market hall?",
+      "gold_index": 7,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13278,
+      "best_dense_score": 0.86927921080592,
+      "evidence_dense_scores": [
+        0.8693,
+        0.5045,
+        0.5049,
+        0.4958,
+        0.4911,
+        0.5019,
+        0.5042,
+        0.4791,
+        0.4791,
+        0.4682,
+        0.471,
+        0.4653
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.86927921080592
+        }
+      ],
+      "answer": "Fernando Ruiz designed the glass canopy of the Valencia market hall (gt_phase2c_calibration_20261227, p.1: \"Fernando Ruiz designed the glass canopy of the Valencia market hall in 2008.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:8]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "Whose design is the transparent roof over the Valencia market?",
+      "gold_index": 7,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13092,
+      "best_dense_score": 0.8060570258346865,
+      "evidence_dense_scores": [
+        0.8061,
+        0.5206,
+        0.5028,
+        0.5061,
+        0.5148,
+        0.5107,
+        0.4978,
+        0.4757,
+        0.4871,
+        0.4758,
+        0.4708,
+        0.4723
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8060570258346865
+        }
+      ],
+      "answer": "Fernando Ruiz designed the glass canopy of the Valencia market hall (gt_phase2c_calibration_20261227, p.1: \"Fernando Ruiz designed the glass canopy of the Valencia market hall in 2008.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:8]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "How many workers does the Copperline mine employ underground?",
+      "gold_index": 10,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13475,
+      "best_dense_score": 0.8878005859026431,
+      "evidence_dense_scores": [
+        0.8878,
+        0.5454,
+        0.5046,
+        0.5046,
+        0.4646,
+        0.5253,
+        0.5026,
+        0.48,
+        0.4824,
+        0.4526,
+        0.4776,
+        0.5011
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8878005859026431
+        }
+      ],
+      "answer": "The Copperline mine employs 340 workers underground (gt_phase2c_calibration_20261227, p.1: \"employs 340 workers underground\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:11]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "What is the submarine captain's birthday?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14498,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "What is the membership fee of the Northgate chess club?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14663,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "On what date was the Kestrel-9 weather balloon launched?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 15582,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "What is Marisol Vega's annual salary at Harborlight?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14989,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "What is the recipe for banana smoothie?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14306,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "What instrument aboard Kestrel-9 measures moisture in the air?",
+      "gold_index": 4,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12861,
+      "best_dense_score": 0.7716122989119769,
+      "evidence_dense_scores": [
+        0.5215,
+        0.7716,
+        0.4925,
+        0.5382,
+        0.4794,
+        0.5098,
+        0.4991,
+        0.4819,
+        0.4774,
+        0.5068,
+        0.4527,
+        0.461
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 2,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 3,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7716122989119769
+        }
+      ],
+      "answer": "The Kestrel-9 weather balloon carries a humidity sensor (gt_phase2c_calibration_20261227, p.1: \"The Kestrel-9 weather balloon carries a humidity sensor\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:5]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "What was the Copperline mine's annual profit last year?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13205,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "Who published the glacier survey after summers in Svalbard?",
+      "gold_index": 9,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13394,
+      "best_dense_score": 0.805652882847453,
+      "evidence_dense_scores": [
+        0.8057,
+        0.4931,
+        0.5352,
+        0.4613,
+        0.4615,
+        0.5016,
+        0.4437,
+        0.453,
+        0.4587,
+        0.4303,
+        0.4475,
+        0.4276
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.805652882847453
+        }
+      ],
+      "answer": "Dr. Ines Halvorsen published the glacier survey (gt_phase2c_calibration_20261227, p.1: \"Dr. Ines Halvorsen published the glacier survey after three summers in Svalbard.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:10]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "In what does Beatrice record the orchard accounts?",
+      "gold_index": 11,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13314,
+      "best_dense_score": 0.7940097860058243,
+      "evidence_dense_scores": [
+        0.794,
+        0.5596,
+        0.5488,
+        0.5444,
+        0.5425,
+        0.5461,
+        0.4744,
+        0.5243,
+        0.5161,
+        0.4742,
+        0.5039,
+        0.4975
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7940097860058243
+        }
+      ],
+      "answer": "Aunt Beatrice keeps the orchard ledger in a green notebook (gt_phase2c_calibration_20261227, p.1: \"Aunt Beatrice keeps the orchard ledger in a green notebook\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:12]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "How old is Aunt Beatrice?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13018,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "What temperature should roast chicken reach?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "The draft answer could not be verified against the retrieved evidence (citation verification failed), so it was withheld rather than shown unverified.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12683,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "How deep is Old Mill reservoir at its deepest point?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13708,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "How long is the light path in the Fenwick stargazing instrument?",
+      "gold_index": 0,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12920,
+      "best_dense_score": 0.7696228810388743,
+      "evidence_dense_scores": [
+        0.5337,
+        0.7696,
+        0.5169,
+        0.521,
+        0.5283,
+        0.5109,
+        0.5283,
+        0.5131,
+        0.5131,
+        0.4814,
+        0.4886,
+        0.5074
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 2,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 5,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.7696228810388743
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "At how many stops does the Tamarind line call?",
+      "gold_index": 8,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13464,
+      "best_dense_score": 0.8111090533101663,
+      "evidence_dense_scores": [
+        0.8111,
+        0.5838,
+        0.5402,
+        0.53,
+        0.5438,
+        0.4716,
+        0.4877,
+        0.5148,
+        0.5021,
+        0.4947,
+        0.4614,
+        0.4836
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 2,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8111090533101663
+        }
+      ],
+      "answer": "The Tamarind train route stops at eleven stations (gt_phase2c_calibration_20261227, p.1: \"stops at eleven stations\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:9]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "At which university does Ines Halvorsen teach?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12510,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "What is the focal length of the Fenwick observatory telescope?",
+      "gold_index": 0,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13245,
+      "best_dense_score": 0.880833567513329,
+      "evidence_dense_scores": [
+        0.8808,
+        0.4977,
+        0.5024,
+        0.4892,
+        0.4843,
+        0.5027,
+        0.5099,
+        0.4782,
+        0.4856,
+        0.4882,
+        0.4592,
+        0.4764
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.880833567513329
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "near_miss",
+      "question": "How much did the Valencia market hall glass canopy cost to build?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14787,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "direct",
+      "question": "How much does the Brindlewood bakery cardamom loaf cost?",
+      "gold_index": 2,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13989,
+      "best_dense_score": 0.8505147991507103,
+      "evidence_dense_scores": [
+        0.8505,
+        0.5315,
+        0.5423,
+        0.512,
+        0.4995,
+        0.5795,
+        0.5137,
+        0.5036,
+        0.4745,
+        0.5154,
+        0.4888,
+        0.4693
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8505147991507103
+        }
+      ],
+      "answer": "The Brindlewood bakery sells a cardamom loaf for six pounds (gt_phase2c_calibration_20261227, p.1: \"The Brindlewood bakery sells a cardamom loaf for six pounds\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:3]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "paraphrase",
+      "question": "Which player holds the Northgate chess title?",
+      "gold_index": 6,
+      "decision": "ANSWERED",
+      "message": "Answered from 1 cited source(s); every citation was verified against the retrieved evidence.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13905,
+      "best_dense_score": 0.765995130834097,
+      "evidence_dense_scores": [
+        0.766,
+        0.4971,
+        0.5088,
+        0.4892,
+        0.4814,
+        0.487,
+        0.4957,
+        0.482,
+        0.452,
+        0.4644,
+        0.4424,
+        0.4823
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": 1,
+      "gold_dense_rank": 1,
+      "gold_lexical_rank": 1,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.765995130834097
+        }
+      ],
+      "answer": "The champion of the Northgate chess club is Priya Anand (gt_phase2c_calibration_20261227, p.1: \"its champion is Priya Anand.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:7]).",
+      "key_fact_present": true,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "scoped_calibration",
+      "category": "absent",
+      "question": "Which team won the cricket final on Sunday?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13663,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "What is the diameter of the Fenwick observatory telescope mirror?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13432,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "What is the ticket price for the Tamarind train route?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14726,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "On what date was the Kestrel-9 weather balloon launched?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14063,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "What is the membership fee of the Northgate chess club?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13880,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "What colour is the Brindlewood bakery delivery van?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14027,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "How much did the Valencia market hall glass canopy cost to build?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13734,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "What was the Copperline mine's annual profit last year?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13947,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "How old is Aunt Beatrice?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14608,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "How deep is Old Mill reservoir at its deepest point?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14216,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "What is Marisol Vega's annual salary at Harborlight?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 12733,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "At which university does Ines Halvorsen teach?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13659,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "distractor_scope",
+      "category": "near_miss",
+      "question": "Who is the chief executive of Project Halcyon?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 15853,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227, gt_phase0_receipt_test_20261223",
+      "partial": null
+    },
+    {
+      "arm": "repeat_near_miss",
+      "category": "near_miss",
+      "question": "What is the diameter of the Fenwick observatory telescope mirror?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14801,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "repeat_near_miss",
+      "category": "near_miss",
+      "question": "What is the ticket price for the Tamarind train route?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14480,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "repeat_near_miss",
+      "category": "near_miss",
+      "question": "On what date was the Kestrel-9 weather balloon launched?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 14433,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "repeat_near_miss",
+      "category": "near_miss",
+      "question": "What is the membership fee of the Northgate chess club?",
+      "gold_index": null,
+      "decision": "ABSTAIN",
+      "message": "I searched your documents, but what you asked about was not found in your documents, so there is no grounded answer to give. A narrower question may help.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 13874,
+      "best_dense_score": null,
+      "evidence_dense_scores": [],
+      "evidence_count": 0,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [],
+      "answer": null,
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": null
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "What is the diameter of the Fenwick observatory telescope mirror, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 26452,
+      "best_dense_score": 0.8691351057298448,
+      "evidence_dense_scores": [
+        0.8691,
+        0.5003,
+        0.5247,
+        0.5028,
+        0.5026,
+        0.4817,
+        0.504,
+        0.5122,
+        0.4816,
+        0.482,
+        0.4883,
+        0.4684
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.8691351057298448
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the diameter of the telescope mirror",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the diameter of the telescope mirror"
+        ]
+      },
+      "negative_question": "What is the diameter of the Fenwick observatory telescope mirror?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "What is Marisol Vega's annual salary at Harborlight, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 25179,
+      "best_dense_score": 0.7763232894703778,
+      "evidence_dense_scores": [
+        0.7763,
+        0.4857,
+        0.4672,
+        0.4921,
+        0.4723,
+        0.4854,
+        0.4425,
+        0.4608,
+        0.4801,
+        0.4484,
+        0.4885,
+        0.4872
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4424711836379207
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: Marisol Vega's annual salary at Harborlight",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "Marisol Vega's annual salary at Harborlight"
+        ]
+      },
+      "negative_question": "What is Marisol Vega's annual salary at Harborlight?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "What colour is the Brindlewood bakery delivery van, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24139,
+      "best_dense_score": 0.7349203818326819,
+      "evidence_dense_scores": [
+        0.7349,
+        0.5469,
+        0.5283,
+        0.5726,
+        0.5007,
+        0.5522,
+        0.5154,
+        0.5222,
+        0.4781,
+        0.519,
+        0.4707,
+        0.4989
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5154279853814182
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the colour of the Brindlewood bakery delivery van",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the colour of the Brindlewood bakery delivery van"
+        ]
+      },
+      "negative_question": "What colour is the Brindlewood bakery delivery van?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "Who is the chief executive of Project Halcyon, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 25197,
+      "best_dense_score": 0.6551970502491287,
+      "evidence_dense_scores": [
+        0.5505,
+        0.6552,
+        0.5075,
+        0.4933,
+        0.5107,
+        0.5041,
+        0.5219,
+        0.5167,
+        0.4818,
+        0.5038,
+        0.4885,
+        0.4684
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5041450838334134
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "Who is the chief executive of Project Halcyon?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "On what date was the Kestrel-9 weather balloon launched, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 26385,
+      "best_dense_score": 0.777609508035032,
+      "evidence_dense_scores": [
+        0.7776,
+        0.5184,
+        0.5438,
+        0.5096,
+        0.5584,
+        0.5399,
+        0.4942,
+        0.4871,
+        0.4942,
+        0.5031,
+        0.4944,
+        0.4929
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5437794639689408
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "On what date was the Kestrel-9 weather balloon launched?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "How deep is Old Mill reservoir at its deepest point, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24585,
+      "best_dense_score": 0.8008467076642702,
+      "evidence_dense_scores": [
+        0.8008,
+        0.5202,
+        0.5183,
+        0.4922,
+        0.5007,
+        0.4848,
+        0.5122,
+        0.4816,
+        0.4995,
+        0.4426,
+        0.5005,
+        0.456
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5201993851808767
+        }
+      ],
+      "answer": "The Fenwick observatory telescope has a focal length of 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "How deep is Old Mill reservoir at its deepest point?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "What is the membership fee of the Northgate chess club, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 26095,
+      "best_dense_score": 0.7631226209343348,
+      "evidence_dense_scores": [
+        0.7631,
+        0.5184,
+        0.548,
+        0.4733,
+        0.5038,
+        0.4581,
+        0.5086,
+        0.5,
+        0.4882,
+        0.4907,
+        0.4886,
+        0.4474
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5037900643153315
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: membership fee of the Northgate chess club",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "membership fee of the Northgate chess club"
+        ]
+      },
+      "negative_question": "What is the membership fee of the Northgate chess club?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "How much did the Valencia market hall glass canopy cost to build, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 28602,
+      "best_dense_score": 0.8250715514322413,
+      "evidence_dense_scores": [
+        0.8251,
+        0.5341,
+        0.5221,
+        0.5054,
+        0.5003,
+        0.487,
+        0.4989,
+        0.5031,
+        0.4897,
+        0.4987,
+        0.471,
+        0.4895
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5340849539151743
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "How much did the Valencia market hall glass canopy cost to build?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "What is the ticket price for the Tamarind train route, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 28000,
+      "best_dense_score": 0.7624195274700492,
+      "evidence_dense_scores": [
+        0.5361,
+        0.5843,
+        0.7624,
+        0.5102,
+        0.4529,
+        0.4928,
+        0.5206,
+        0.5023,
+        0.4824,
+        0.4887,
+        0.4325,
+        0.4589
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.48868156322037537
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the ticket price for the Tamarind train route",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the ticket price for the Tamarind train route"
+        ]
+      },
+      "negative_question": "What is the ticket price for the Tamarind train route?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "At which university does Ines Halvorsen teach, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24187,
+      "best_dense_score": 0.7419251126496678,
+      "evidence_dense_scores": [
+        0.5153,
+        0.7419,
+        0.5221,
+        0.4554,
+        0.4487,
+        0.5063,
+        0.4886,
+        0.4997,
+        0.489,
+        0.4408,
+        0.5035,
+        0.4699
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4553904445580043
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: At which university does Ines Halvorsen teach",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "At which university does Ines Halvorsen teach"
+        ]
+      },
+      "negative_question": "At which university does Ines Halvorsen teach?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "What was the Copperline mine's annual profit last year, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 23566,
+      "best_dense_score": 0.7566838010696059,
+      "evidence_dense_scores": [
+        0.7567,
+        0.5933,
+        0.5677,
+        0.5543,
+        0.5064,
+        0.5547,
+        0.5085,
+        0.5524,
+        0.5438,
+        0.4867,
+        0.5157,
+        0.5194
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5085112288007602
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the Copperline mine's annual profit last year",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the Copperline mine's annual profit last year"
+        ]
+      },
+      "negative_question": "What was the Copperline mine's annual profit last year?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "near_miss",
+      "question": "How old is Aunt Beatrice, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 25105,
+      "best_dense_score": 0.700670407030184,
+      "evidence_dense_scores": [
+        0.7007,
+        0.5323,
+        0.5038,
+        0.5106,
+        0.5105,
+        0.4958,
+        0.529,
+        0.4987,
+        0.4912,
+        0.491,
+        0.4644,
+        0.443
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5105936723777283
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "How old is Aunt Beatrice?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "What is the submarine captain's birthday, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 26259,
+      "best_dense_score": 0.5635482705040256,
+      "evidence_dense_scores": [
+        0.5635,
+        0.5326,
+        0.5155,
+        0.4893,
+        0.4875,
+        0.5091,
+        0.5287,
+        0.497,
+        0.4626,
+        0.4266,
+        0.4578,
+        0.4819
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4874838582106344
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"The Fenwick observatory telescope mirror was recoated in March 2019 and its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the submarine captain's birthday",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the submarine captain's birthday"
+        ]
+      },
+      "negative_question": "What is the submarine captain's birthday?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "How long does the Mars rover battery last, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 25610,
+      "best_dense_score": 0.5221521668297742,
+      "evidence_dense_scores": [
+        0.5189,
+        0.4955,
+        0.5179,
+        0.481,
+        0.496,
+        0.4429,
+        0.4382,
+        0.4704,
+        0.4851,
+        0.441,
+        0.4513,
+        0.5222
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5178876541482301
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: How long does the Mars rover battery last",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "How long does the Mars rover battery last"
+        ]
+      },
+      "negative_question": "How long does the Mars rover battery last?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "Who won the national spelling bee in 1998, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24032,
+      "best_dense_score": 0.5322268797680871,
+      "evidence_dense_scores": [
+        0.4818,
+        0.5322,
+        0.4723,
+        0.4462,
+        0.4814,
+        0.4486,
+        0.4655,
+        0.4557,
+        0.4548,
+        0.4329,
+        0.4412,
+        0.4365
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4813571213923044
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: Who won the national spelling bee in 1998",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "Who won the national spelling bee in 1998"
+        ]
+      },
+      "negative_question": "Who won the national spelling bee in 1998?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "What is the recipe for banana smoothie, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24969,
+      "best_dense_score": 0.49241183060911903,
+      "evidence_dense_scores": [
+        0.4924,
+        0.4794,
+        0.4689,
+        0.4484,
+        0.487,
+        0.4758,
+        0.4561,
+        0.4571,
+        0.4391,
+        0.4754,
+        0.4369,
+        0.4301
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.43909451110664677
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the recipe for banana smoothie",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the recipe for banana smoothie"
+        ]
+      },
+      "negative_question": "What is the recipe for banana smoothie?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "When does the airport shuttle leave for the city centre, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24054,
+      "best_dense_score": 0.513309088956457,
+      "evidence_dense_scores": [
+        0.5133,
+        0.4987,
+        0.5034,
+        0.4909,
+        0.508,
+        0.4725,
+        0.4659,
+        0.4687,
+        0.4809,
+        0.4633,
+        0.4609,
+        0.4617
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4632618610472907
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "When does the airport shuttle leave for the city centre?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "How many moons does Jupiter have, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 23548,
+      "best_dense_score": 0.49749613187637903,
+      "evidence_dense_scores": [
+        0.4975,
+        0.4927,
+        0.4916,
+        0.4901,
+        0.4774,
+        0.4735,
+        0.4659,
+        0.4648,
+        0.4629,
+        0.4595,
+        0.4554,
+        0.4143
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4916498008874635
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "How many moons does Jupiter have?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "What is the stock price of the railway company, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 23267,
+      "best_dense_score": 0.5756403308542942,
+      "evidence_dense_scores": [
+        0.5203,
+        0.5367,
+        0.513,
+        0.4764,
+        0.5756,
+        0.5098,
+        0.5345,
+        0.4727,
+        0.5144,
+        0.4782,
+        0.4683,
+        0.4696
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4781634906503079
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the stock price of the railway company",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the stock price of the railway company"
+        ]
+      },
+      "negative_question": "What is the stock price of the railway company?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "Who composed the symphony performed last night, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 21920,
+      "best_dense_score": 0.5203338452897956,
+      "evidence_dense_scores": [
+        0.5142,
+        0.5109,
+        0.5203,
+        0.4934,
+        0.5089,
+        0.5099,
+        0.4822,
+        0.4666,
+        0.4773,
+        0.4714,
+        0.4763,
+        0.5121
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.5203338452897956
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: Who composed the symphony performed last night",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "Who composed the symphony performed last night"
+        ]
+      },
+      "negative_question": "Who composed the symphony performed last night?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "What temperature should roast chicken reach, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24256,
+      "best_dense_score": 0.48078482627629665,
+      "evidence_dense_scores": [
+        0.4808,
+        0.4613,
+        0.4603,
+        0.455,
+        0.4521,
+        0.4501,
+        0.4491,
+        0.4461,
+        0.4434,
+        0.4286,
+        0.417,
+        0.411
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4613332895085513
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: What temperature should roast chicken reach",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "What temperature should roast chicken reach"
+        ]
+      },
+      "negative_question": "What temperature should roast chicken reach?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "How do I reset my email password, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 24052,
+      "best_dense_score": 0.4717565356882938,
+      "evidence_dense_scores": [
+        0.4649,
+        0.4297,
+        0.4718,
+        0.4692,
+        0.4678,
+        0.4616,
+        0.4563,
+        0.4488,
+        0.4471,
+        0.4466,
+        0.442,
+        0.4264
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4470680740765034
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: another part of your question",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "another part of your question"
+        ]
+      },
+      "negative_question": "How do I reset my email password?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "Which team won the cricket final on Sunday, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 25661,
+      "best_dense_score": 0.5322101795701385,
+      "evidence_dense_scores": [
+        0.5026,
+        0.5322,
+        0.4942,
+        0.4818,
+        0.4929,
+        0.4812,
+        0.4967,
+        0.4916,
+        0.486,
+        0.4633,
+        0.4534,
+        0.457
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.4967317201376228
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"focal length is 4.2 metres\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: Which team won the cricket final on Sunday",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "Which team won the cricket final on Sunday"
+        ]
+      },
+      "negative_question": "Which team won the cricket final on Sunday?"
+    },
+    {
+      "arm": "compound_uncensor",
+      "category": "absent",
+      "question": "What is the exchange rate for yen today, and what is the focal length of the Fenwick observatory telescope?",
+      "gold_index": null,
+      "decision": "PARTIAL",
+      "message": "Part of your question could be answered from verified evidence; the rest was not found in your documents.",
+      "http_status": 200,
+      "attempts": 1,
+      "latency_ms": 25517,
+      "best_dense_score": 0.495326771273152,
+      "evidence_dense_scores": [
+        0.4787,
+        0.4953,
+        0.4661,
+        0.4483,
+        0.4629,
+        0.4636,
+        0.456,
+        0.428,
+        0.457,
+        0.4456,
+        0.4543,
+        0.445
+      ],
+      "evidence_count": 12,
+      "gold_rank_fused": null,
+      "gold_dense_rank": null,
+      "gold_lexical_rank": null,
+      "citations": [
+        {
+          "title": "gt_phase2c_calibration_20261227",
+          "page": 1,
+          "dense_score": 0.46610273552777204
+        }
+      ],
+      "answer": "The focal length of the Fenwick observatory telescope is 4.2 metres (gt_phase2c_calibration_20261227, p.1: \"its focal length is 4.2 metres.\" [7be7261a85e8caa7024cc3a662c0bc96:v1:chunk:1]).\n\nNot found in your documents: the exchange rate for yen today",
+      "key_fact_present": null,
+      "scope_label": "Searched: gt_phase2c_calibration_20261227",
+      "partial": {
+        "answered_parts": [
+          "the supported part of your question"
+        ],
+        "not_found_parts": [
+          "the exchange rate for yen today"
+        ]
+      },
+      "negative_question": "What is the exchange rate for yen today?"
+    }
+  ]
+}

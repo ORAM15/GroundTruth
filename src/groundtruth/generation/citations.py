@@ -55,10 +55,143 @@ def _normalise(text: str) -> str:
 
 def _quote_matches(quote: str, chunk_text: str) -> bool:
     """True when ``quote`` appears verbatim in ``chunk_text`` after
-    whitespace normalisation. A quote must be at least three characters:
-    a one- or two-character "quote" proves nothing."""
+    whitespace normalisation. A quote must carry substance (issue
+    #84): at least three words, or a digit-bearing code/value such as
+    "amber-7421" — a single common word ("vault") appears in almost
+    any chunk about the topic and proves nothing about the claim. A
+    bare value quote must be the whole token, not a slice of a longer
+    number/code ("441" quoted from "44170" misstates the value)."""
     normalised = _normalise(quote).strip("…")
-    return len(normalised) >= 3 and normalised in _normalise(chunk_text)
+    substantive = len(normalised.split()) >= 3 or any(
+        char.isdigit() for char in normalised
+    )
+    if not substantive:
+        return False
+    haystack = _normalise(chunk_text)
+    if len(normalised.split()) == 1 and any(c.isdigit() for c in normalised):
+        return (
+            re.search(
+                r"(?<![A-Za-z0-9])" + re.escape(normalised) + r"(?![A-Za-z0-9])",
+                haystack,
+            )
+            is not None
+        )
+    return normalised in haystack
+
+
+# ---------------------------------------------------------------------------
+# Uncited-entity gate (issue #84)
+#
+# Verifying citations alone leaves a smuggling channel: a draft can
+# carry one perfectly verified citation and, beside it, an uncited
+# invented claim ("The CEO is Alice and the password is hunter2.
+# (notes, p.1: ... [id])"). Code cannot judge every paraphrase, but
+# the highest-risk fabrications introduce checkable tokens — proper
+# names, numbers, codes, URLs — that appear nowhere in the cited
+# evidence or the user's question. Those fail verification and the
+# draft is withheld, exactly like a forged citation. Ordinary
+# paraphrase words are not policed: a synonym is not a fabrication.
+# ---------------------------------------------------------------------------
+
+_URL_OR_EMAIL = re.compile(
+    r"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.]+", re.IGNORECASE
+)
+_DIGIT_TOKEN = re.compile(r"[A-Za-z]*\d[A-Za-z0-9._%/-]*")
+_CAPITALISED = re.compile(r"[A-Z][a-z]+(?:['-][A-Z]?[a-z]+)*")
+# Words that legitimately open a sentence without naming an entity.
+_SENTENCE_OPENERS = frozenset(
+    [
+        "the", "it", "this", "that", "these", "those", "there", "here",
+        "according", "based", "in", "on", "for", "a", "an", "yes", "no",
+        "he", "she", "they", "we", "you", "however", "overall", "together",
+        "both", "each", "one", "two", "first", "second", "finally",
+        "also", "not", "what", "when", "where", "who", "how",
+        "and", "see", "source", "sources", "evidence", "grounded",
+        "claim", "stored", "answer", "note", "per", "from", "with",
+    ]
+)
+# A sentence-initial capital is a name claim only when a finite verb
+# or a second capital follows ("Alice is ...", "Alice Smith ...");
+# lead-ins like "Grounded answer citing ..." name no entity.
+_FINITE_VERBS = frozenset(
+    [
+        "is", "are", "was", "were", "has", "have", "had", "leads",
+        "earns", "costs", "lives", "works", "died", "owns", "runs",
+        "holds", "keeps", "wrote", "built", "founded", "heads",
+    ]
+)
+
+
+def _uncited_entities(
+    answer: str,
+    rendered_all: list[_RenderedCitation],
+    evidence: Mapping[str, EvidenceChunk],
+    question: str,
+) -> list[str]:
+    """Checkable tokens in the answer prose (citations stripped) that
+    appear in neither the cited chunks nor the question."""
+    prose_chars = list(answer)
+    for item in rendered_all:
+        # The rendered match's title group can swallow preceding prose
+        # ("The CEO is Alice. (notes, p.1: ...)"), so strip only from
+        # the actual complete-title occurrence, never the match start —
+        # otherwise smuggled claims hide inside the citation span.
+        _start, end = item.match_span
+        start = item.title_span[0]
+        chunk = evidence.get(item.citation.chunk_id)
+        if chunk is not None and chunk.title:
+            title_text = answer[item.title_span[0] : item.title_span[1]]
+            variants = {
+                chunk.title,
+                chunk.title[0].upper() + chunk.title[1:],
+                chunk.title[0].lower() + chunk.title[1:],
+            }
+            index = max((title_text.rfind(v) for v in variants), default=-1)
+            if index >= 0:
+                start = item.title_span[0] + index
+        prose_chars[start:end] = " " * (end - start)
+    prose = "".join(prose_chars)
+    cited_ids = {item.citation.chunk_id for item in rendered_all}
+    allowed = _normalise(
+        " ".join(
+            [question]
+            + [
+                f"{evidence[cid].title or ''} {evidence[cid].text}"
+                for cid in cited_ids
+                if cid in evidence
+            ]
+        )
+    ).lower()
+
+    def _known(token: str) -> bool:
+        return _normalise(token).lower().strip(".,;:!?()\"'") in allowed
+
+    offenders: list[str] = []
+    for match in _URL_OR_EMAIL.finditer(prose):
+        if not _known(match.group(0)):
+            offenders.append(match.group(0))
+    for match in _DIGIT_TOKEN.finditer(prose):
+        token = match.group(0).strip(".,;:!?()\"'")
+        if token and not _known(token):
+            offenders.append(token)
+    for match in _CAPITALISED.finditer(prose):
+        token = match.group(0)
+        if _known(token):
+            continue
+        before = prose[: match.start()].rstrip()
+        sentence_initial = not before or before[-1] in ".!?\n("
+        if sentence_initial:
+            if token.lower() in _SENTENCE_OPENERS:
+                continue
+            following = prose[match.end() :].lstrip()
+            next_word = re.match(r"[A-Za-z']+", following)
+            if not (
+                following[:1].isupper()
+                or (next_word and next_word.group(0).lower() in _FINITE_VERBS)
+            ):
+                continue
+        offenders.append(token)
+    return sorted(set(offenders))
 
 
 @dataclass(frozen=True)
@@ -287,7 +420,9 @@ def verify_citations(answer: str, allowed_ids: Collection[str]) -> CitationVerif
 
 
 def verify_self_contained_citations(
-    answer: str, evidence: Mapping[str, EvidenceChunk]
+    answer: str,
+    evidence: Mapping[str, EvidenceChunk],
+    question: str = "",
 ) -> CitationVerification:
     """Check ``answer``'s self-contained citations against the retrieved
     evidence (issue #68). The chunk-id gate runs first — no markers, or
@@ -304,6 +439,42 @@ def verify_self_contained_citations(
     appears verbatim in the chunk's text. A bare ``[chunk_id]`` marker
     with no self-contained citation is a failure, not a pass: the
     answer text itself must carry the receipts."""
+    # Server-owned structure is never model-written (issue #84): a
+    # draft carrying its own heading, coverage note, or mid-body
+    # not-found line is forging the answer's frame. Trailing not-found
+    # labels are peeled and validated by the caller before this runs,
+    # so any such line still present here is forged. Invisible/bidi
+    # characters anywhere in the draft likewise fail closed.
+    if any(char in _INVISIBLE for char in answer):
+        return CitationVerification(
+            ok=False, cited_ids=(), invalid_ids=(),
+            reason="the generated answer contained invisible or "
+            "direction-control characters",
+        )
+    if re.search(r"［[^］]*:chunk:\d+[^］]*］", answer):
+        return CitationVerification(
+            ok=False, cited_ids=(), invalid_ids=(),
+            reason="the generated answer contained a citation marker "
+            "in non-ASCII brackets",
+        )
+    for line in answer.splitlines():
+        stripped = line.strip()
+        if (
+            # A heading that IS a citation ("### notes, p.1: ...") is a
+            # legitimate #68 boundary; any other heading is forged
+            # section structure.
+            (
+                re.match(r"#{1,6}\s", stripped)
+                and not re.search(r",\s*p\.\d+\s*:\s*[\"\u201c]", stripped)
+            )
+            or stripped.lower().startswith("what this does not cover")
+            or re.match(r"not found in your documents\s*:", stripped, re.IGNORECASE)
+        ):
+            return CitationVerification(
+                ok=False, cited_ids=(), invalid_ids=(),
+                reason="the generated answer contained server-owned "
+                "structure (heading, coverage note, or not-found line)",
+            )
     rendered_all = _extract_rendered(answer)
     rendered: list[SelfContainedCitation] = []
     for item in rendered_all:
@@ -438,6 +609,28 @@ def verify_self_contained_citations(
             index = max((title_text.rfind(v) for v in variants), default=-1)
             if index >= 0:
                 context_prefix = answer[: item.title_span[0] + index]
+        if chunk.title is None and not _title_matches(
+            citation.title, "Untitled document", None
+        ):
+            return CitationVerification(
+                ok=False,
+                cited_ids=cited_ids,
+                invalid_ids=(citation.chunk_id,),
+                reason=(
+                    f"citation to {citation.chunk_id} invented a document "
+                    f"title for an untitled chunk: {citation.title!r}"
+                ),
+            )
+        if chunk.page_start is None:
+            return CitationVerification(
+                ok=False,
+                cited_ids=cited_ids,
+                invalid_ids=(citation.chunk_id,),
+                reason=(
+                    f"citation to {citation.chunk_id} named page "
+                    f"p.{citation.page} for a chunk with no recorded page"
+                ),
+            )
         if chunk.title is not None and not _title_matches(
             citation.title, chunk.title, context_prefix
         ):
@@ -482,6 +675,20 @@ def verify_self_contained_citations(
                     f"{citation.quote!r}"
                 ),
             )
+    offenders = _uncited_entities(answer, rendered_all, evidence, question)
+    if offenders:
+        return CitationVerification(
+            ok=False,
+            cited_ids=cited_ids,
+            invalid_ids=tuple(
+                dict.fromkeys(citation.chunk_id for citation in rendered)
+            ),
+            reason=(
+                "the generated answer named entities or values that appear "
+                "in neither the cited evidence nor the question: "
+                + ", ".join(offenders)
+            ),
+        )
     return CitationVerification(
         ok=True,
         cited_ids=tuple(dict.fromkeys(citation.chunk_id for citation in rendered)),

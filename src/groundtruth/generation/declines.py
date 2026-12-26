@@ -219,6 +219,11 @@ def sanitize_not_found_labels(labels, question: str) -> list[str]:
         ok = (
             0 < len(words) <= 8
             and len(label) <= 120
+            and not any(char.isdigit() for char in label)
+            and not any(
+                char in "\u200b\u200c\u200d\ufeff\u202a\u202b\u202c\u202d\u202e"
+                for char in label
+            )
             and not _URL_SHAPE.search(label)
             and not _CHUNK_ID_SHAPE.search(label)
             and not _LONG_HEX.search(label)
@@ -231,7 +236,9 @@ def sanitize_not_found_labels(labels, question: str) -> list[str]:
             )
         )
         if ok:
-            cleaned = " ".join(label.split()).strip(" .")
+            # Rebuild from validated word tokens only: the raw label
+            # may carry symbols/markdown the word check never saw.
+            cleaned = " ".join(words)
             if cleaned.lower() not in {item.lower() for item in safe}:
                 safe.append(cleaned)
         else:
@@ -282,10 +289,13 @@ def narrower_questions(question: str, searched_titles: list[str]) -> list[str]:
     has no usable keywords. With nothing stored, the suggestions say
     what to do instead (upload, then ask narrowly)."""
     titles = [
-        redact_internals(" ".join(title.split()).strip("\""))
+        redact_internals(
+            re.sub(r'[\[\]"<>\u200b-\u200d\ufeff\u202a-\u202e]', "", " ".join(title.split()))
+        ).strip()
         for title in searched_titles
         if title
     ]
+    titles = [title for title in titles if title]
     if not titles:
         return [
             (
@@ -381,6 +391,13 @@ _MESSAGES = {
         "answer that question. I won't guess — try again once every "
         "document has finished processing, or ask a narrower "
         "question."
+    ),
+    # Issue #84: the gate found evidence but the model produced no
+    # supported draft. "Not found in your documents" would be false.
+    "unsupported_draft": (
+        "I found passages that look relevant, but no answer could be "
+        "supported and verified from them, so I won't guess. A "
+        "narrower question may help."
     ),
     "not_found": (
         "I searched your documents, but what you asked about was "

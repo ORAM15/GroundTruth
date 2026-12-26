@@ -46,7 +46,7 @@ class FailingEmbeddingProvider:
     model_name = "fake-failing-v1"
 
     def embed(self, texts):
-        raise EmbeddingError("embedding provider unavailable (test)")
+        raise EmbeddingError("embedding provider unavailable (test)", status_code=400)
 
 
 @pytest.fixture()

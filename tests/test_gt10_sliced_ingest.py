@@ -77,7 +77,7 @@ class FailOnCallProvider(FakeEmbeddingProvider):
             self.calls += 1
             if self.probe is not None:
                 self.probe_results.append(self.probe())
-            raise EmbeddingError("injected embedding failure (GT-10 test)")
+            raise EmbeddingError("injected embedding failure (GT-10 test)", status_code=400)
         return super().embed(texts)
 
 
@@ -101,7 +101,7 @@ def _unlimited_pacing(monkeypatch):
     pacer is neutralised (it is unit-tested in test_gt11)."""
     monkeypatch.setattr(
         jobs,
-        "pacer_from_env",
+        "shared_pacer",
         lambda: QuotaPacer(max_items_per_window=10**9, window_seconds=60.0),
     )
 
@@ -211,14 +211,14 @@ def test_multi_slice_upload_commits_every_chunk_and_embedding(client):
 
 
 # --------------------------------------------------------------------------
-# Failure in a later slice: no partial document survives
+# Failure in a later slice: staged work survives for retry (#82)
 # --------------------------------------------------------------------------
 
 
-def test_failed_slice_leaves_no_partial_document(failing_client):
+def test_failed_slice_keeps_staged_chunks_for_retry(failing_client):
     # GT-11 contract change: the 250-chunk upload returns 202 and the
-    # slice failure surfaces as a failed job, not a 502 — the store
-    # assertions below (no partial document) are unchanged.
+    # slice failure surfaces as a failed job, not a 502. Since #82
+    # staged chunks + the completed slice are kept for Retry.
     test_client, fake, factory = failing_client
     response = upload(test_client, BIG_PDF, filename="big.pdf")
     assert response.status_code == 202
@@ -227,15 +227,14 @@ def test_failed_slice_leaves_no_partial_document(failing_client):
     assert job["status"] == "failed"
     assert "injected embedding failure" not in (job["error"] or "")  # #80 plain error only
     assert fake.calls == 2
-    # The probe proves slice 1 had genuinely COMMITTED its 100 chunks
-    # before slice 2 failed — so the empty store below is the cleanup's
-    # doing, not a transaction that never landed.
-    assert fake.probe_results == [100]
+    # The probe proves all 250 chunks were staged in Postgres before
+    # embedding slice 2 (#82), so a restart/retry needs no re-upload.
+    assert fake.probe_results == [250]
     assert all_row_counts(factory) == {
-        "documents": 0,
-        "versions": 0,
-        "chunks": 0,
-        "embeddings": 0,
+        "documents": 1,
+        "versions": 1,
+        "chunks": 250,
+        "embeddings": 100,
     }
 
 

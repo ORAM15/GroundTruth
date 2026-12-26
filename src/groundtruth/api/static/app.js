@@ -229,8 +229,8 @@ function renderDocuments(documents) {
     if (doc.pages_with_text != null && doc.pages != null && doc.pages_with_text < doc.pages) {
       bits.push("text on " + doc.pages_with_text + " of " + doc.pages + " pages");
     }
-    if (status === "processing" && doc.chunks_total) {
-      bits.push(doc.chunk_count + " of " + doc.chunks_total + " chunks");
+    if ((status === "processing" || status === "failed") && doc.chunks_total) {
+      bits.push((doc.chunks_done || 0) + " of " + doc.chunks_total + " chunks embedded");
     } else if (status === "stored") {
       bits.push(doc.chunk_count + (doc.chunk_count === 1 ? " chunk" : " chunks"));
     }
@@ -272,6 +272,19 @@ function renderDocuments(documents) {
             ? "Stored"
             : "Not searchable";
     side.appendChild(makeEl("span", "doc-status doc-status-" + status, statusLabel));
+    if (status === "failed" && doc.retryable) {
+      /* Issue #82: resume from staged chunks, no re-upload needed.
+       * The server claims the job atomically, so double clicks and
+       * concurrent retries start exactly one worker. */
+      const retry = makeEl("button", "doc-retry-button", "Retry");
+      retry.type = "button";
+      retry.setAttribute("aria-label", "Retry processing " + name);
+      retry.addEventListener("click", (event) => {
+        event.stopPropagation();
+        retryDocument(doc, retry);
+      });
+      side.appendChild(retry);
+    }
     item.appendChild(side);
     if (status === "stored") {
       /* Clicking the card body toggles selection too (#65 behaviour,
@@ -396,10 +409,12 @@ async function pollIngestion(documentId, uploadBody) {
         stop();
         const result = $("upload-result");
         clearChildren(result);
+        const pageBit = uploadBody.pages != null
+          ? uploadBody.pages + (uploadBody.pages === 1 ? " page" : " pages") + ", "
+          : "";
         const lines = [
           "Stored " + (uploadBody.filename || "document") +
-            ": " + uploadBody.pages + (uploadBody.pages === 1 ? " page" : " pages") +
-            ", " + (job.chunks_done || uploadBody.chunks) +
+            ": " + pageBit + (job.chunks_done || uploadBody.chunks) +
             ((job.chunks_done || uploadBody.chunks) === 1 ? " chunk" : " chunks") + ".",
         ];
         for (const line of lines) result.appendChild(makeEl("div", null, line));
@@ -416,15 +431,18 @@ async function pollIngestion(documentId, uploadBody) {
          * dressed as processing (#80). */
         stop();
         /* GT-53: a job recovered after an interrupted run must not look
-         * like an endless processing indicator or a generic failure —
-         * the only remedy is a fresh upload, so say exactly that. The
-         * backend marks such jobs with the "Ingestion was interrupted"
-         * error prefix (see jobs.INTERRUPTED_ERROR_PREFIX). */
+         * like an endless processing indicator or a generic failure.
+         * The backend marks such jobs with the "Ingestion was
+         * interrupted" error prefix (see jobs.INTERRUPTED_ERROR_PREFIX);
+         * when the job is retryable, Retry beside the document in the
+         * library resumes where it stopped (#82). */
         if ((job.error || "").includes("Ingestion was interrupted")) {
           setUploadActivity(
             "alert",
             "Upload interrupted",
-            "Ingestion was interrupted — please upload the document again to retry.",
+            job.retryable
+              ? "Ingestion was interrupted — use Retry beside the document to continue where it stopped, or upload the document again to retry."
+              : "Ingestion was interrupted — please upload the document again to retry.",
             null
           );
         } else {
@@ -467,6 +485,31 @@ async function pollIngestion(documentId, uploadBody) {
   };
   await tick();
   if (!stopped) timer = window.setInterval(tick, INGESTION_POLL_MS);
+}
+
+async function retryDocument(doc, button) {
+  const name = doc.filename || doc.title || "document";
+  button.disabled = true;
+  setUploadActivity("", "Retrying: " + name, "Resuming processing…", null);
+  try {
+    const response = await fetch(
+      "/api/v1/documents/" + encodeURIComponent(doc.document_id) + "/ingestion/retry",
+      { method: "POST" }
+    );
+    if (!response.ok) throw new Error(await readErrorDetail(response));
+    const job = await response.json();
+    await refreshDocuments();
+    await pollIngestion(doc.document_id, {
+      filename: name,
+      pages: doc.pages,
+      chunks: job.chunks_total || doc.chunks_total,
+    });
+  } catch (err) {
+    setUploadActivity("alert", "Retry failed", err.message, null);
+    await refreshDocuments();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function handleUpload(event) {

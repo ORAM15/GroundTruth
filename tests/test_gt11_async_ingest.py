@@ -11,14 +11,14 @@ The contract (issue #49):
   synchronously, then returns 202 with a job record and ingests in a
   background task paced at <=100 items per 60s window, with bounded
   429 retries. The documents list and retrieval exclude documents whose
-  jobs have not succeeded; terminal failure deletes the partial
-  document and marks the job failed.
+  jobs have not succeeded; terminal failure marks the job failed and
+  keeps staged chunks for a resumable retry (#82).
 
 Test notes: FastAPI BackgroundTasks run sync callables in a worker
 thread, so the test engines are created with ``check_same_thread=False``
 (SQLite file databases would otherwise refuse a pooled connection
 checked out on a different thread). Pacing is neutralised in
-endpoint tests by monkeypatching ``jobs.pacer_from_env`` to an
+endpoint tests by monkeypatching ``jobs.shared_pacer`` to an
 unlimited pacer — the pacer itself is unit-tested separately with a
 fake clock.
 """
@@ -126,7 +126,7 @@ def _unlimited_pacer(monkeypatch) -> None:
     unit-tested below with a fake clock)."""
     monkeypatch.setattr(
         jobs,
-        "pacer_from_env",
+        "shared_pacer",
         lambda: QuotaPacer(max_items_per_window=10**9, window_seconds=60.0),
     )
 
@@ -367,8 +367,9 @@ def _test_429_retry_then_success(factory):
     # embedded once each.
     assert provider.calls == 4
     # The 429 had retry_after=0, so the pacer waited out the window
-    # (first 60s); slice 3 then needed a fresh window (second 60s).
-    assert sleeps == [60.0, 60.0]
+    # (first 60s); the retried slice books the fresh window (#82:
+    # retries count against quota too), so slices 2 and 3 each wait.
+    assert sleeps == [60.0, 60.0, 60.0]
     job = jobs.get_ingestion_job(factory, document.document_id)
     assert job is not None and job.status == "succeeded"
     assert job.chunks_done == 250
@@ -436,10 +437,10 @@ class AlwaysFailingProvider:
     model_name = "fake-failing-v1"
 
     def embed(self, texts):
-        raise EmbeddingError("injected terminal failure (GT-11 test)")
+        raise EmbeddingError("injected terminal failure (GT-11 test)", status_code=400)
 
 
-def test_terminal_failure_leaves_no_partial_document(client, monkeypatch):
+def test_terminal_failure_keeps_staged_document_for_retry(client, monkeypatch):
     test_client, _fake, factory = client
     _unlimited_pacer(monkeypatch)
 
@@ -472,12 +473,16 @@ def test_terminal_failure_leaves_no_partial_document(client, monkeypatch):
     assert len(listed) == 1
     assert listed[0]["status"] == "failed"
     assert "injected terminal failure" not in (listed[0]["reason"] or "")
+    # Issue #82: staged chunks are kept for a resumable Retry; the
+    # document is listed failed and excluded from retrieval, never
+    # presented as stored.
     counts = _row_counts(factory)
-    assert counts["documents"] == 0
-    assert counts["versions"] == 0
-    assert counts["chunks"] == 0
+    assert counts["documents"] == 1
+    assert counts["versions"] == 1
+    assert counts["chunks"] == 250
     assert counts["embeddings"] == 0
     assert counts["jobs"] == 1  # the failed job row is kept, by design
+    assert listed[0]["retryable"] is True
 
 
 # --------------------------------------------------------------------------

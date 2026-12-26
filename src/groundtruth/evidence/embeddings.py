@@ -47,10 +47,15 @@ class EmbeddingError(RuntimeError):
         *,
         status_code: int | None = None,
         retry_after: float | None = None,
+        transient: bool | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
+        # Explicit transience (#82): malformed responses and missing
+        # configuration are deterministic failures — retrying them
+        # only burns paced quota. None means infer from status_code.
+        self.transient = transient
 
 
 def _api_error_detail(response: httpx.Response) -> str:
@@ -128,7 +133,8 @@ class GeminiEmbeddingProvider:
         if not key:
             raise EmbeddingError(
                 "GEMINI_API_KEY is not set; the Gemini embedding provider cannot "
-                "run. Set the environment variable or inject a different provider."
+                "run. Set the environment variable or inject a different provider.",
+                transient=False,
             )
         self._api_key = key
         self.model_name = model
@@ -143,7 +149,8 @@ class GeminiEmbeddingProvider:
             vectors.extend(self._embed_batch(batch))
         if len(vectors) != len(texts):
             raise EmbeddingError(
-                f"Gemini returned {len(vectors)} embeddings for {len(texts)} texts."
+                f"Gemini returned {len(vectors)} embeddings for {len(texts)} texts.",
+                transient=False,
             )
         return vectors
 
@@ -182,9 +189,12 @@ class GeminiEmbeddingProvider:
             embeddings = payload["embeddings"]
             vectors = [list(map(float, item["values"])) for item in embeddings]
         except (KeyError, TypeError, ValueError) as exc:
-            raise EmbeddingError(f"Malformed Gemini embedding response: {exc}") from exc
+            raise EmbeddingError(
+                f"Malformed Gemini embedding response: {exc}", transient=False
+            ) from exc
         if len(vectors) != len(texts):
             raise EmbeddingError(
-                f"Gemini returned {len(vectors)} embeddings for {len(texts)} texts."
+                f"Gemini returned {len(vectors)} embeddings for {len(texts)} texts.",
+                transient=False,
             )
         return vectors

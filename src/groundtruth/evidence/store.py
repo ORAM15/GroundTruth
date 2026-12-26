@@ -54,12 +54,35 @@ def incomplete_document_ids(session) -> set[str]:
     """
     # Anything that is not a succeeded job is incomplete — including
     # unknown/future statuses, which must never read as stored (#80).
-    return {
+    incomplete = {
         row_id
         for (row_id,) in session.query(IngestionJobRow.document_id)
         .filter(IngestionJobRow.status != "succeeded")
         .all()
     }
+    # A succeeded/no-job document whose embeddings are missing is
+    # also incomplete (#82): staged chunks without vectors must never
+    # enter retrieval via the lexical half and masquerade as stored.
+    chunk_counts = dict(
+        session.query(DocumentVersionRow.document_id, func.count(ChunkRow.id))
+        .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
+        .group_by(DocumentVersionRow.document_id)
+        .all()
+    )
+    embedded_counts = dict(
+        session.query(
+            DocumentVersionRow.document_id,
+            func.count(func.distinct(ChunkEmbeddingRow.chunk_id)),
+        )
+        .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
+        .join(ChunkEmbeddingRow, ChunkEmbeddingRow.chunk_id == ChunkRow.id)
+        .group_by(DocumentVersionRow.document_id)
+        .all()
+    )
+    for document_id, chunks in chunk_counts.items():
+        if chunks > 0 and embedded_counts.get(document_id, 0) < chunks:
+            incomplete.add(document_id)
+    return incomplete
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +123,11 @@ class DocumentSummary:
     reason: str | None = None
     pages_with_text: int | None = None
     chunks_total: int | None = None
+    # Issue #82: a failed job whose staged chunks are all in Postgres
+    # can be resumed with Retry (no re-upload). False for legacy or
+    # partially staged failures, where re-upload is the honest path.
+    retryable: bool = False
+    chunks_done: int | None = None
 
 
 # Plain-words list reasons for non-stored documents. Raw job error text
@@ -109,14 +137,43 @@ class DocumentSummary:
 _PROCESSING_REASON = "Still being processed — not searchable yet."
 _FAILED_REASON = "Processing failed — upload the document again to retry."
 _INTERRUPTED_REASON = "Ingestion was interrupted — upload the document again to retry."
+_FAILED_RETRYABLE_REASON = (
+    "Processing failed — use Retry to continue where it stopped, "
+    "or upload the document again to retry."
+)
+_INTERRUPTED_RETRYABLE_REASON = (
+    "Ingestion was interrupted — use Retry to continue where it "
+    "stopped, or upload the document again to retry."
+)
+
+# Cap on user-triggered retries per job (issue #82): the public demo
+# has no login, so the retry endpoint must not be an unbounded
+# embedding-quota trigger. Re-uploading the file remains possible.
+MAX_INGESTION_RETRIES = 5
 
 
-def _job_reason(status: str, error: str | None) -> str:
+def _job_reason(status: str, error: str | None, *, retryable: bool = False) -> str:
     if status == "processing":
         return _PROCESSING_REASON
-    if error and error.startswith("Ingestion was interrupted"):
-        return _INTERRUPTED_REASON
-    return _FAILED_REASON
+    interrupted = bool(error and error.startswith("Ingestion was interrupted"))
+    if retryable:
+        return _INTERRUPTED_RETRYABLE_REASON if interrupted else _FAILED_RETRYABLE_REASON
+    return _INTERRUPTED_REASON if interrupted else _FAILED_REASON
+
+
+def _is_retryable(job, staged_chunks: int) -> bool:
+    """A failed job can resume without re-upload only when every chunk
+    is staged in Postgres (#82) and the retry cap is not exhausted."""
+    # Exact equality: staged > total means orphan rows the worker
+    # would refuse; offering Retry then would burn attempts on a
+    # guaranteed failure (#82 adversarial review B5).
+    return (
+        job is not None
+        and job.status != "processing"
+        and job.chunks_total > 0
+        and staged_chunks == job.chunks_total
+        and (getattr(job, "retry_count", 0) or 0) < MAX_INGESTION_RETRIES
+    )
 
 
 def _meta_str(metadata: dict, key: str) -> str | None:
@@ -164,6 +221,21 @@ def list_documents(session_factory) -> list[DocumentSummary]:
             row.document_id: row
             for row in session.query(IngestionJobRow).all()
         }
+        staged_by_version = dict(
+            session.query(ChunkRow.document_version_id, func.count(ChunkRow.id))
+            .group_by(ChunkRow.document_version_id)
+            .all()
+        )
+        embedded_by_document = dict(
+            session.query(
+                DocumentVersionRow.document_id,
+                func.count(func.distinct(ChunkEmbeddingRow.chunk_id)),
+            )
+            .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
+            .join(ChunkEmbeddingRow, ChunkEmbeddingRow.chunk_id == ChunkRow.id)
+            .group_by(DocumentVersionRow.document_id)
+            .all()
+        )
         summaries: list[DocumentSummary] = []
         seen: set[str] = set()
         rows = (
@@ -196,6 +268,34 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                             pages_with_text=_meta_int(metadata, "pages_with_text"),
                         )
                     )
+                elif embedded_by_document.get(row.id, 0) < actual_chunks:
+                    # Chunks staged but embeddings missing (#82):
+                    # failed, never stored/searchable. Retryable only
+                    # with a job whose staged count matches exactly.
+                    retryable = bool(
+                        job is not None
+                        and _is_retryable(
+                            job, staged_by_version.get(job.version_id, 0)
+                        )
+                    )
+                    summaries.append(
+                        DocumentSummary(
+                            document_id=row.id,
+                            title=row.title,
+                            filename=_meta_str(metadata, "filename"),
+                            pages=_meta_int(metadata, "pages"),
+                            chunk_count=actual_chunks,
+                            created_at=row.created_at,
+                            status="failed",
+                            reason=_job_reason(
+                                "failed", None, retryable=retryable
+                            ),
+                            pages_with_text=_meta_int(metadata, "pages_with_text"),
+                            chunks_total=actual_chunks,
+                            retryable=retryable,
+                            chunks_done=embedded_by_document.get(row.id, 0),
+                        )
+                    )
                 else:
                     summaries.append(
                         DocumentSummary(
@@ -211,6 +311,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                     )
             else:
                 status = "processing" if job.status == "processing" else "failed"
+                retryable = _is_retryable(job, staged_by_version.get(job.version_id, 0))
                 summaries.append(
                     DocumentSummary(
                         document_id=row.id,
@@ -221,9 +322,11 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                         chunk_count=actual_chunks,
                         created_at=row.created_at,
                         status=status,
-                        reason=_job_reason(status, job.error),
+                        reason=_job_reason(status, job.error, retryable=retryable),
                         pages_with_text=_meta_int(metadata, "pages_with_text"),
                         chunks_total=job.chunks_total,
+                        retryable=retryable,
+                        chunks_done=job.chunks_done,
                     )
                 )
         for document_id, job in jobs.items():
@@ -250,6 +353,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                     status=status,
                     reason=reason,
                     chunks_total=job.chunks_total,
+                    chunks_done=job.chunks_done,
                 )
             )
         # Newest first; document_id ascending as the stable tie-break.
@@ -554,6 +658,251 @@ def _persist_slice(
                 )
             )
         session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def stage_document_chunks(
+    session_factory,
+    document: Document,
+    version: DocumentVersion,
+) -> StoredDocument:
+    """Persist document + version + ALL chunk rows, without embeddings.
+
+    Issue #82 resumability rests on this: chunk texts live in Postgres
+    before embedding starts, so a restart mid-ingestion leaves a job
+    that can resume embedding the missing slices — the source PDF
+    never has to be re-uploaded and completed slices are never
+    re-embedded. Idempotent: rows that already exist (a previous
+    attempt staged some or all slices) are left untouched and only
+    missing chunk rows are inserted, slice by slice. Staged chunks
+    are NOT searchable: retrieval excludes every document whose job
+    has not succeeded, and the list labels it processing/failed.
+    """
+    chunks = list(version.chunks)
+    for start in range(0, max(len(chunks), 1), INGEST_SLICE_SIZE):
+        slice_chunks = chunks[start : start + INGEST_SLICE_SIZE]
+        session = session_factory()
+        try:
+            existing_version = session.get(DocumentVersionRow, version.version_id)
+            if existing_version is None:
+                _add_document_and_version(session, document, version)
+            elif existing_version.document_id != document.document_id:
+                raise ValueError(
+                    "Version id already belongs to a different document."
+                )
+            if slice_chunks:
+                existing_ids = {
+                    row_id
+                    for (row_id,) in session.query(ChunkRow.id)
+                    .filter(
+                        ChunkRow.id.in_([chunk.chunk_id for chunk in slice_chunks])
+                    )
+                    .all()
+                }
+                for chunk in slice_chunks:
+                    if chunk.chunk_id not in existing_ids:
+                        session.add(_chunk_row(chunk, version.version_id))
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+    # Prune orphan chunk rows from an earlier chunking of this
+    # version (chunker drift across deploys): staged must end exactly
+    # equal to this version's chunks or resume can never succeed.
+    session = session_factory()
+    try:
+        expected_ids = {chunk.chunk_id for chunk in chunks}
+        orphan_ids = [
+            row_id
+            for (row_id,) in session.query(ChunkRow.id)
+            .filter(ChunkRow.document_version_id == version.version_id)
+            .all()
+            if row_id not in expected_ids
+        ]
+        if orphan_ids:
+            session.query(ChunkEmbeddingRow).filter(
+                ChunkEmbeddingRow.chunk_id.in_(orphan_ids)
+            ).delete(synchronize_session=False)
+            session.query(ChunkRow).filter(ChunkRow.id.in_(orphan_ids)).delete(
+                synchronize_session=False
+            )
+            session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+    return StoredDocument(
+        document_id=document.document_id,
+        version_id=version.version_id,
+        chunk_count=len(chunks),
+        duplicate=False,
+    )
+
+
+def staged_chunk_count(session_factory, version_id: str) -> int:
+    """How many chunk rows are staged for ``version_id`` (#82)."""
+    session = session_factory()
+    try:
+        return (
+            session.query(func.count(ChunkRow.id))
+            .filter(ChunkRow.document_version_id == version_id)
+            .scalar()
+            or 0
+        )
+    finally:
+        session.close()
+
+
+def embedded_chunk_count(session_factory, version_id: str) -> int:
+    """How many staged chunks already have an embedding row (#82)."""
+    session = session_factory()
+    try:
+        return (
+            session.query(func.count(func.distinct(ChunkEmbeddingRow.chunk_id)))
+            .join(ChunkRow, ChunkRow.id == ChunkEmbeddingRow.chunk_id)
+            .filter(ChunkRow.document_version_id == version_id)
+            .scalar()
+            or 0
+        )
+    finally:
+        session.close()
+
+
+def pending_embedding_slice(
+    session_factory, version_id: str, *, limit: int = INGEST_SLICE_SIZE
+) -> list[tuple[str, str, str]]:
+    """Next staged chunks with no embedding yet, in document order.
+
+    Returns ``(chunk_id, text, representation_version)`` triples. This
+    is the resume cursor: completed slices have embedding rows and
+    are never returned again, so they are never re-embedded. One
+    bounded outer-join query per slice (not a full-corpus load).
+    """
+    session = session_factory()
+    try:
+        rows = (
+            session.query(
+                ChunkRow.id, ChunkRow.text, ChunkRow.representation_version
+            )
+            .outerjoin(
+                ChunkEmbeddingRow, ChunkEmbeddingRow.chunk_id == ChunkRow.id
+            )
+            .filter(
+                ChunkRow.document_version_id == version_id,
+                ChunkEmbeddingRow.id.is_(None),
+            )
+            .order_by(ChunkRow.ordinal, ChunkRow.id)
+            .limit(limit)
+            .all()
+        )
+        return [(chunk_id, text, rep) for chunk_id, text, rep in rows]
+    finally:
+        session.close()
+
+
+def persist_embedding_slice(
+    session_factory,
+    items: Sequence[tuple[str, str, Sequence[float]]],
+    *,
+    model_provider: str = "",
+    model_name: str = "",
+) -> int:
+    """Write embedding rows for one slice, idempotently (#82).
+
+    ``items`` are ``(chunk_id, representation_version, vector)``. A
+    chunk that already has an embedding row is skipped, so replaying
+    a slice after a crash between embed and commit — or a duplicated
+    worker — cannot create duplicate vectors. Returns rows inserted.
+    """
+    if not items:
+        return 0
+    session = session_factory()
+    try:
+        existing_ids = {
+            row_id
+            for (row_id,) in session.query(ChunkEmbeddingRow.chunk_id)
+            .filter(
+                ChunkEmbeddingRow.chunk_id.in_([chunk_id for chunk_id, _, _ in items])
+            )
+            .all()
+        }
+        inserted = 0
+        for chunk_id, representation, vector in items:
+            if chunk_id in existing_ids:
+                continue
+            session.add(
+                ChunkEmbeddingRow(
+                    chunk_id=chunk_id,
+                    model_provider=model_provider,
+                    model_name=model_name,
+                    representation_version=representation,
+                    dimensions=len(vector),
+                    vector=list(vector),
+                )
+            )
+            inserted += 1
+        session.commit()
+        return inserted
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def discard_mismatched_embeddings(
+    session_factory,
+    version_id: str,
+    *,
+    model_provider: str,
+    model_name: str,
+) -> int:
+    """Drop embeddings from a different model before resuming (#82).
+
+    Vectors from two models are not comparable; a resume under a new
+    model must re-embed everything rather than mix. Same-model
+    embeddings (the normal restart/retry case) are untouched, so
+    completed slices keep their no-re-embed guarantee. Returns rows
+    deleted. Only called for non-searchable (processing/failed) jobs.
+    """
+    if not model_name:
+        return 0
+    session = session_factory()
+    try:
+        chunk_ids = [
+            row_id
+            for (row_id,) in session.query(ChunkRow.id)
+            .filter(ChunkRow.document_version_id == version_id)
+            .all()
+        ]
+        if not chunk_ids:
+            return 0
+        mismatched = (
+            session.query(func.count(ChunkEmbeddingRow.id))
+            .filter(
+                ChunkEmbeddingRow.chunk_id.in_(chunk_ids),
+                (ChunkEmbeddingRow.model_provider != model_provider)
+                | (ChunkEmbeddingRow.model_name != model_name),
+            )
+            .scalar()
+            or 0
+        )
+        if not mismatched:
+            return 0
+        deleted = (
+            session.query(ChunkEmbeddingRow)
+            .filter(ChunkEmbeddingRow.chunk_id.in_(chunk_ids))
+            .delete(synchronize_session=False)
+        )
+        session.commit()
+        return deleted
     except Exception:
         session.rollback()
         raise

@@ -315,6 +315,9 @@ class DocumentListItem(BaseModel):
     reason: str | None = None
     pages_with_text: int | None = None
     chunks_total: int | None = None
+    # Issue #82: failed but resumable via Retry without re-upload.
+    retryable: bool = False
+    chunks_done: int | None = None
 
 
 class IngestionJobResponse(BaseModel):
@@ -327,6 +330,54 @@ class IngestionJobResponse(BaseModel):
     error: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    retryable: bool = False
+    retry_count: int = 0
+
+
+def _job_response(session_factory, job) -> IngestionJobResponse:
+    """Job payload with plain-words error and honest retryability:
+    Retry is offered only when every chunk is staged in Postgres and
+    the retry cap is not exhausted (#82)."""
+    staged = store.staged_chunk_count(session_factory, job.version_id)
+    embedded = store.embedded_chunk_count(session_factory, job.version_id)
+    retryable = (
+        job.status != "processing"
+        and job.chunks_total > 0
+        and job.retry_count < jobs.MAX_JOB_RETRIES
+        and staged == job.chunks_total
+        and embedded < job.chunks_total
+    )
+    return IngestionJobResponse(
+        document_id=job.document_id,
+        version_id=job.version_id,
+        filename=job.filename,
+        status=job.status,
+        chunks_done=job.chunks_done,
+        chunks_total=job.chunks_total,
+        error=jobs.plain_job_error(job.status, job.error, retryable=retryable),
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+        retryable=retryable,
+        retry_count=job.retry_count,
+    )
+
+
+def _processing_upload_response(
+    document_id, version_id, filename, pages, pages_with_text, chunks
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=202,
+        content={
+            "status": "processing",
+            "state": "processing",
+            "document_id": document_id,
+            "version_id": version_id,
+            "filename": filename,
+            "pages": pages,
+            "pages_with_text": pages_with_text,
+            "chunks": chunks,
+        },
+    )
 
 
 def schedule_ingestion(background_tasks: BackgroundTasks, fn, *args, **kwargs) -> None:
@@ -406,6 +457,7 @@ def list_documents(session_factory: SessionFactoryDep) -> list[DocumentListItem]
             status_code=503,
             detail="Document store is not configured: DATABASE_URL is not set.",
         )
+    jobs.reap_stale_processing_jobs(session_factory)
     return [
         DocumentListItem(
             document_id=summary.document_id,
@@ -418,6 +470,8 @@ def list_documents(session_factory: SessionFactoryDep) -> list[DocumentListItem]
             reason=summary.reason,
             pages_with_text=summary.pages_with_text,
             chunks_total=summary.chunks_total,
+            retryable=summary.retryable,
+            chunks_done=summary.chunks_done,
         )
         for summary in store.list_documents(session_factory)
     ]
@@ -623,47 +677,89 @@ async def ingest_document(
     # state — it is checked BEFORE the version rows, because a
     # partially ingested document already has version rows committed
     # (slice 0) and must not be reported as a stored duplicate.
+    jobs.reap_stale_processing_jobs(session_factory)
     job = jobs.get_ingestion_job(session_factory, document_id)
+    attempt_token: str | None = None
     if job is not None and job.status == "processing":
-        return JSONResponse(
-            status_code=202,
-            content={
-                "status": "processing",
-                "state": "processing",
-                "document_id": document_id,
-                "version_id": version_id,
-                "filename": filename,
-                "pages": parsed.page_count,
-                "pages_with_text": parsed.text_page_count,
-                "chunks": len(version.chunks),
-            },
+        return _processing_upload_response(
+            document_id,
+            version_id,
+            filename,
+            parsed.page_count,
+            parsed.text_page_count,
+            len(version.chunks),
         )
-    # A failed job means the content is ingestible again. Its worker
-    # was supposed to delete partial rows, but that cleanup is
-    # best-effort: delete any leftovers here so a partial document can
-    # never masquerade as a stored duplicate (#80), then reset the
-    # job with fresh bookkeeping.
+    # A failed job means the content is ingestible again. Since #82
+    # staged chunks and completed embedding slices are kept, so the
+    # re-upload resumes only the missing slices; the document stays
+    # out of retrieval until the job succeeds, so a partial document
+    # still cannot masquerade as a stored duplicate (#80). The claim
+    # is atomic: concurrent re-uploads / a racing Retry produce
+    # exactly one worker.
     reset_job = job is not None and job.status != "succeeded"
     if reset_job:
-        store.delete_document(session_factory, document_id)
-        jobs.reset_ingestion_job(
+        claimed_job, outcome = jobs.claim_reupload(
             session_factory,
             document_id,
             filename=filename,
             chunks_total=len(version.chunks),
+            chunks_done=store.embedded_chunk_count(session_factory, version_id),
         )
-    if not reset_job:
-        already = store.find_stored_version(session_factory, parsed.content_hash)
-        if already is not None and already.chunk_count != len(version.chunks):
-            # Incomplete rows with no failed job to explain them:
-            # never claim duplicate/stored for a partial document.
-            logger.warning(
-                "Deleting incomplete stored version %s (%d of %d chunks)",
-                already.document_id,
-                already.chunk_count,
+        if outcome != "claimed" or claimed_job is None:
+            return _processing_upload_response(
+                document_id,
+                version_id,
+                filename,
+                parsed.page_count,
+                parsed.text_page_count,
                 len(version.chunks),
             )
-            store.delete_document(session_factory, already.document_id)
+        attempt_token = claimed_job.attempt_token
+    if not reset_job:
+        already = store.find_stored_version(session_factory, parsed.content_hash)
+        if already is not None and (
+            already.chunk_count != len(version.chunks)
+            or store.embedded_chunk_count(session_factory, already.version_id)
+            < already.chunk_count
+        ):
+            # Staged rows exist but are incomplete (chunk-count drift
+            # or missing embeddings, e.g. a succeeded job whose
+            # embeddings were lost): never claim stored/duplicate for
+            # an unsearchable document — resume it as a job instead,
+            # keeping the embeddings that do exist and pruning
+            # orphans during staging (#82).
+            if job is None:
+                created_job, created = jobs.create_ingestion_job(
+                    session_factory,
+                    document_id=document_id,
+                    version_id=version_id,
+                    filename=filename,
+                    chunks_total=len(version.chunks),
+                )
+                if created:
+                    attempt_token = created_job.attempt_token
+                    reset_job = True
+            if not reset_job:
+                claimed_job, outcome = jobs.claim_reupload(
+                    session_factory,
+                    document_id,
+                    filename=filename,
+                    chunks_total=len(version.chunks),
+                    chunks_done=store.embedded_chunk_count(
+                        session_factory, version_id
+                    ),
+                )
+                if outcome != "claimed" or claimed_job is None:
+                    return _processing_upload_response(
+                        document_id,
+                        version_id,
+                        filename,
+                        parsed.page_count,
+                        parsed.text_page_count,
+                        len(version.chunks),
+                    )
+                attempt_token = claimed_job.attempt_token
+                reset_job = True
             already = None
         if already is not None:
             return {
@@ -690,12 +786,51 @@ async def ingest_document(
     model_provider = getattr(embedding_provider, "provider_name", PROVIDER_NAME)
     model_name = embedding_provider.model_name
     if len(version.chunks) <= store.INGEST_SLICE_SIZE:
+        if reset_job:
+            # Resume synchronously (#82): stage any missing chunks and
+            # embed only the missing slice, keeping completed work.
+            # persist_document_sliced would mistake staged rows for a
+            # stored duplicate even with embeddings missing.
+            jobs.run_ingestion_job(
+                session_factory,
+                embedding_provider,
+                document,
+                version,
+                model_provider=model_provider,
+                model_name=model_name,
+                attempt_token=attempt_token,
+            )
+            finished = jobs.get_ingestion_job(session_factory, document_id)
+            if finished is None or finished.status != "succeeded":
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        "The embedding service failed, so the document was "
+                        "not stored. Please try uploading again."
+                    ),
+                )
+            return {
+                "status": "stored",
+                "state": "stored",
+                "document_id": document_id,
+                "version_id": version_id,
+                "filename": filename,
+                "pages": parsed.page_count,
+                "pages_with_text": parsed.text_page_count,
+                "chunks": len(version.chunks),
+                "duplicate": False,
+            }
         try:
             stored = store.persist_document_sliced(
                 session_factory,
                 document,
                 version,
-                embed_slice=embedding_provider.embed,
+                # Small uploads book the same shared quota as
+                # background workers (#82): <=100 embeds/60s across
+                # ingestion, retries included.
+                embed_slice=lambda texts: jobs.embed_with_retry(
+                    embedding_provider.embed, texts, jobs.shared_pacer()
+                ),
                 model_provider=model_provider,
                 model_name=model_name,
             )
@@ -772,62 +907,112 @@ async def ingest_document(
             "chunks": stored.chunk_count,
             "duplicate": stored.duplicate,
         }
-    _job, created = jobs.create_ingestion_job(
-        session_factory,
-        document_id=document_id,
-        version_id=version_id,
-        filename=filename,
-        chunks_total=len(version.chunks),
-    )
-    if not created and _job.status == "succeeded":
-        # Job succeeded once but its document rows are gone (the
-        # duplicate check above found nothing complete): reset and
-        # ingest for real instead of reporting processing forever.
-        jobs.reset_ingestion_job(
+    if not reset_job:
+        _job, created = jobs.create_ingestion_job(
             session_factory,
-            document_id,
+            document_id=document_id,
+            version_id=version_id,
             filename=filename,
             chunks_total=len(version.chunks),
         )
-    elif not created and not reset_job:
-        # A concurrent upload already owns this job and its worker;
-        # scheduling a second worker could mark a partial document
-        # succeeded (#80). Report processing and let it finish.
-        return JSONResponse(
-            status_code=202,
-            content={
-                "status": "processing",
-                "state": "processing",
-                "document_id": document_id,
-                "version_id": version_id,
-                "filename": filename,
-                "pages": parsed.page_count,
-                "pages_with_text": parsed.text_page_count,
-                "chunks": len(version.chunks),
-            },
+        if created:
+            attempt_token = _job.attempt_token
+        elif _job.status == "processing":
+            # A concurrent upload already owns this job and its
+            # worker; scheduling a second worker would double-embed
+            # (#80/#82). Report processing and let it finish.
+            return _processing_upload_response(
+                document_id,
+                version_id,
+                filename,
+                parsed.page_count,
+                parsed.text_page_count,
+                len(version.chunks),
+            )
+        else:
+            # Succeeded-but-rows-gone, failed-fast owner, or unknown
+            # status: claim atomically and ingest for real instead of
+            # reporting processing with no worker behind it.
+            claimed_job, outcome = jobs.claim_reupload(
+                session_factory,
+                document_id,
+                filename=filename,
+                chunks_total=len(version.chunks),
+                chunks_done=store.embedded_chunk_count(
+                    session_factory, version_id
+                ),
+            )
+            if outcome != "claimed" or claimed_job is None:
+                return _processing_upload_response(
+                    document_id,
+                    version_id,
+                    filename,
+                    parsed.page_count,
+                    parsed.text_page_count,
+                    len(version.chunks),
+                )
+            attempt_token = claimed_job.attempt_token
+    # Stage every chunk row in Postgres BEFORE the 202 (#82): if the
+    # service restarts mid-embedding, Retry can resume from the staged
+    # rows without the file. Staging is plain inserts, no embedding
+    # quota, and staged chunks stay unsearchable until the job
+    # succeeds.
+    try:
+        store.stage_document_chunks(session_factory, document, version)
+    except Exception as exc:
+        logger.exception("Staging upload %r failed", filename)
+        jobs.update_ingestion_job(
+            session_factory,
+            document_id,
+            only_if_status="processing",
+            attempt_token=attempt_token,
+            status="failed",
+            error=jobs.plain_job_error("failed", str(exc)),
         )
-    schedule_ingestion(
-        background_tasks,
-        jobs.run_ingestion_job,
-        session_factory,
-        embedding_provider,
-        document,
-        version,
-        model_provider=model_provider,
-        model_name=model_name,
-    )
-    return JSONResponse(
-        status_code=202,
-        content={
-            "status": "processing",
-            "state": "processing",
-            "document_id": document_id,
-            "version_id": version_id,
-            "filename": filename,
-            "pages": parsed.page_count,
-            "pages_with_text": parsed.text_page_count,
-            "chunks": len(version.chunks),
-        },
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "The document could not be stored. "
+                "Please try uploading again."
+            ),
+        ) from exc
+    try:
+        schedule_ingestion(
+            background_tasks,
+            jobs.run_ingestion_job,
+            session_factory,
+            embedding_provider,
+            document,
+            version,
+            model_provider=model_provider,
+            model_name=model_name,
+            attempt_token=attempt_token,
+        )
+    except Exception as exc:
+        # Never leave processing with no worker behind it.
+        logger.exception("Scheduling ingestion for %r failed", filename)
+        jobs.update_ingestion_job(
+            session_factory,
+            document_id,
+            only_if_status="processing",
+            attempt_token=attempt_token,
+            status="failed",
+            error=jobs.plain_job_error("failed", str(exc)),
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "The document could not be stored. "
+                "Please try uploading again."
+            ),
+        ) from exc
+    return _processing_upload_response(
+        document_id,
+        version_id,
+        filename,
+        parsed.page_count,
+        parsed.text_page_count,
+        len(version.chunks),
     )
 
 
@@ -843,22 +1028,141 @@ def ingestion_status(document_id: str, session_factory: SessionFactoryDep):
             status_code=503,
             detail="Document store is not configured: DATABASE_URL is not set.",
         )
+    jobs.reap_stale_processing_jobs(session_factory)
     job = jobs.get_ingestion_job(session_factory, document_id)
     if job is None:
         raise HTTPException(
             status_code=404, detail="No ingestion job for this document."
         )
-    return IngestionJobResponse(
-        document_id=job.document_id,
-        version_id=job.version_id,
-        filename=job.filename,
-        status=job.status,
-        chunks_done=job.chunks_done,
-        chunks_total=job.chunks_total,
-        error=jobs.plain_job_error(job.status, job.error),
-        created_at=job.created_at,
-        updated_at=job.updated_at,
-    )
+    return _job_response(session_factory, job)
+
+
+@app.post(
+    "/api/v1/documents/{document_id}/ingestion/retry",
+    response_model=IngestionJobResponse,
+    status_code=202,
+)
+def retry_ingestion(
+    document_id: str,
+    background_tasks: BackgroundTasks,
+    session_factory: SessionFactoryDep,
+    embedding_provider: EmbeddingProviderDep,
+):
+    """Resume a failed/interrupted ingestion job without re-upload (#82).
+
+    Only a ``failed`` job with every chunk staged in Postgres can
+    retry; completed slices keep their embeddings. The public demo
+    has no login, so the claim is atomic (concurrent clicks start
+    exactly one worker), capped per job, and cooled down between
+    attempts — Retry cannot be used as an unbounded quota trigger.
+    All refusals are plain words with no internals.
+    """
+    if session_factory is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Document store is not configured: DATABASE_URL is not set.",
+        )
+    if embedding_provider is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Embeddings are not configured: GEMINI_API_KEY is not set.",
+        )
+    jobs.reap_stale_processing_jobs(session_factory)
+    job = jobs.get_ingestion_job(session_factory, document_id)
+    if job is None:
+        raise HTTPException(
+            status_code=404, detail="No ingestion job for this document."
+        )
+    if job.status == "processing":
+        # Idempotent: a worker already owns this job; never start a
+        # second one.
+        return _job_response(session_factory, job)
+    if job.status == "succeeded":
+        if store.embedded_chunk_count(
+            session_factory, job.version_id
+        ) >= job.chunks_total:
+            raise HTTPException(
+                status_code=409,
+                detail="This document is already stored and searchable.",
+            )
+        # Succeeded on paper but embeddings missing (#82): demote to
+        # failed (conditionally) so the atomic claim below can resume
+        # it instead of presenting it as searchable forever.
+        jobs.update_ingestion_job(
+            session_factory,
+            document_id,
+            only_if_status="succeeded",
+            status="failed",
+            error=jobs.plain_job_error("failed", "embeddings incomplete"),
+        )
+        job = jobs.get_ingestion_job(session_factory, document_id)
+        if job is None:
+            raise HTTPException(
+                status_code=404, detail="No ingestion job for this document."
+            )
+        if job.status == "processing":
+            return _job_response(session_factory, job)
+    if store.staged_chunk_count(session_factory, job.version_id) != job.chunks_total:
+        # Legacy failure or a crash before staging finished: the
+        # missing chunk text is not in Postgres, so only a re-upload
+        # can supply it. Do not burn a retry attempt.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This document cannot be resumed automatically — "
+                "please upload the document again to retry."
+            ),
+        )
+    claimed_job, outcome = jobs.claim_retry(session_factory, document_id)
+    if outcome == "processing" and claimed_job is not None:
+        return _job_response(session_factory, claimed_job)
+    if outcome == "cooldown":
+        raise HTTPException(
+            status_code=429,
+            detail="Retry was just attempted — please wait a minute and try again.",
+        )
+    if outcome == "exhausted":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Retry limit reached for this document — "
+                "please upload the document again to retry."
+            ),
+        )
+    if outcome != "claimed" or claimed_job is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This document cannot be retried right now.",
+        )
+    try:
+        schedule_ingestion(
+            background_tasks,
+            jobs.run_ingestion_job,
+            session_factory,
+            embedding_provider,
+            document_id=document_id,
+            version_id=claimed_job.version_id,
+            model_provider=getattr(
+                embedding_provider, "provider_name", PROVIDER_NAME
+            ),
+            model_name=embedding_provider.model_name,
+            attempt_token=claimed_job.attempt_token,
+        )
+    except Exception as exc:
+        logger.exception("Scheduling retry for %s failed", document_id)
+        jobs.update_ingestion_job(
+            session_factory,
+            document_id,
+            only_if_status="processing",
+            attempt_token=claimed_job.attempt_token,
+            status="failed",
+            error=jobs.plain_job_error("failed", str(exc)),
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Retry could not be started — please try again.",
+        ) from exc
+    return _job_response(session_factory, claimed_job)
 
 
 SNIPPET_CHARS = 300

@@ -31,7 +31,7 @@ from groundtruth.api.app import (
     get_session_factory,
 )
 from groundtruth.evidence import jobs
-from groundtruth.evidence.db import Base, ChunkRow, DocumentRow
+from groundtruth.evidence.db import Base, ChunkEmbeddingRow, ChunkRow, DocumentRow
 
 # Five pages: text, text, blank (scanned-like), heading+text, text.
 FIVE_PAGE_PDF = make_pdf_bytes(
@@ -376,7 +376,7 @@ def test_ui_renders_states_honestly():
 
 class _FailingEmbeddingProvider(FakeEmbeddingProvider):
     def embed(self, texts):
-        raise app_module.EmbeddingError("provider secret detail")
+        raise app_module.EmbeddingError("provider secret detail", status_code=400)
 
 
 def test_failed_then_small_reupload_failure_is_not_a_retry_trap(client):
@@ -389,6 +389,13 @@ def test_failed_then_small_reupload_failure_is_not_a_retry_trap(client):
         filename="five.pdf", chunks_total=5,
     )
     jobs.update_ingestion_job(factory, document_id, status="failed", error="boom")
+    # Embeddings incomplete, so the resume genuinely needs the provider.
+    session = factory()
+    try:
+        session.query(ChunkEmbeddingRow).delete()
+        session.commit()
+    finally:
+        session.close()
     app.dependency_overrides[get_embedding_provider] = lambda: _FailingEmbeddingProvider()
     try:
         retry = upload(test_client, FIVE_PAGE_PDF, filename="five.pdf")

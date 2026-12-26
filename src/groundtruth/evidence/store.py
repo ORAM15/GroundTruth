@@ -171,6 +171,27 @@ def document_titles(session_factory, document_ids) -> dict[str, str]:
         session.close()
 
 
+def incomplete_document_titles(session_factory) -> list[str]:
+    """Titles of documents whose ingestion has not completed, in id
+    order. ``list_documents`` hides them; a library-wide answer that
+    claims to cover every document (issue #71 broad sections) must
+    name them as not searched yet instead of omitting them."""
+    session = session_factory()
+    try:
+        incomplete = incomplete_document_ids(session)
+        if not incomplete:
+            return []
+        rows = (
+            session.query(DocumentRow.id, DocumentRow.title)
+            .filter(DocumentRow.id.in_(list(incomplete)))
+            .order_by(DocumentRow.id)
+            .all()
+        )
+        return [row[1] for row in rows]
+    finally:
+        session.close()
+
+
 def find_stored_version(session_factory, content_hash: str) -> StoredDocument | None:
     """Return the stored version for ``content_hash``, or ``None``.
 

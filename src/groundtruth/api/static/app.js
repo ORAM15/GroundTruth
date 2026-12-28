@@ -16,6 +16,68 @@
 
 const $ = (id) => document.getElementById(id);
 
+/* Issue #90 v2 theme: dark (ink navy/indigo/teal) and light (ivory/
+ * coral/chartreuse). The inline head script sets data-theme before
+ * first paint from the saved choice or prefers-color-scheme; this
+ * toggle flips it and persists the choice. Labels name the theme the
+ * button switches TO, aria-pressed marks light as the pressed state. */
+const THEME_STORAGE_KEY = "gt-theme";
+
+function currentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "light"
+    ? "light" : "dark";
+}
+
+function syncThemeToggle() {
+  const toggle = $("theme-toggle");
+  if (!toggle) return;
+  const light = currentTheme() === "light";
+  toggle.textContent = light ? "Dark theme" : "Light theme";
+  toggle.setAttribute(
+    "aria-label",
+    light ? "Switch to dark theme" : "Switch to light theme"
+  );
+}
+
+function setTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch (err) {
+    /* Private mode / storage disabled: theme still applies this visit. */
+  }
+  syncThemeToggle();
+}
+
+function toggleTheme() {
+  setTheme(currentTheme() === "light" ? "dark" : "light");
+}
+
+/* Follow live OS theme flips only while the user has made no saved
+ * choice; a saved choice always wins. Other tabs sync via storage. */
+function watchThemeChanges() {
+  if (window.matchMedia) {
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = (event) => {
+      let saved = null;
+      try { saved = window.localStorage.getItem(THEME_STORAGE_KEY); } catch (err) { saved = null; }
+      if (saved !== "dark" && saved !== "light") {
+        document.documentElement.setAttribute(
+          "data-theme", event.matches ? "light" : "dark");
+        syncThemeToggle();
+      }
+    };
+    if (media.addEventListener) media.addEventListener("change", onChange);
+  }
+  window.addEventListener("storage", (event) => {
+    if (event.key === THEME_STORAGE_KEY &&
+        (event.newValue === "dark" || event.newValue === "light")) {
+      document.documentElement.setAttribute("data-theme", event.newValue);
+      syncThemeToggle();
+    }
+  });
+}
+
 function clearChildren(el) {
   el.replaceChildren();
 }
@@ -742,6 +804,11 @@ function openInspector(item, quotes, trigger) {
     passage.appendChild(document.createTextNode(item.passage || item.snippet || ""));
   }
   body.appendChild(passage);
+  if (highlighted) {
+    /* Badge claims only what is on screen: an exact highlighted span. */
+    body.insertBefore(
+      makeEl("span", "inspector-badge", "Verbatim"), body.firstChild);
+  }
   if (quoteList.length > 0 && !highlighted) {
     body.appendChild(makeEl(
       "p", "inspector-note",
@@ -929,7 +996,12 @@ function appendTurn(question) {
   body.appendChild(makeEl("p", "state-line", "Searching the stored evidence…"));
   turn.appendChild(body);
   thread.appendChild(turn);
-  turn.scrollIntoView({ behavior: "smooth", block: "end" });
+  turn.scrollIntoView({
+    behavior: window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto" : "smooth",
+    block: "end",
+  });
   return { turnId, body };
 }
 
@@ -1158,6 +1230,9 @@ async function handleAsk(event) {
 /* ---------------- wiring ---------------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  syncThemeToggle();
+  watchThemeChanges();
+  $("theme-toggle").addEventListener("click", toggleTheme);
   $("upload-form").addEventListener("submit", handleUpload);
   $("ask-form").addEventListener("submit", handleAsk);
   $("file-input").addEventListener("change", showChosenFile);

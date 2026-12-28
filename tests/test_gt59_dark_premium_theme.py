@@ -1,10 +1,11 @@
-"""GT-59: dark premium theme pass over the #58 redesign.
+"""GT-59 theme tokens, superseded by the owner's #90 v2 direction.
 
-CSS-only change: the #58 structure (panels, library, conversation,
-activity states, mobile order) is untouched; only the visual language
-changes. These tests lock the theme tokens and check that body text and
-muted text actually meet WCAG contrast against the page background —
-readability on dark surfaces is an acceptance criterion, not a vibe.
+History: #59 locked a dark premium theme with champagne-gold accent.
+On 2026-12-29 the owner rejected gold-on-black ("not so cool") and
+chose Google Stitch concepts instead: dark = ink navy + electric
+indigo + teal, light = warm ivory + charcoal-slate + vivid coral +
+chartreuse, editorial serif headings. These tests now lock THAT
+direction and check WCAG contrast numerically in both themes.
 """
 
 from __future__ import annotations
@@ -21,8 +22,12 @@ def _css() -> str:
     return (STATIC_DIR / "style.css").read_text(encoding="utf-8")
 
 
-def _token(css: str, name: str) -> str:
-    match = re.search(rf"--{name}:\s*(#[0-9a-fA-F]{{6}})", css)
+def _block(css: str, selector: str) -> str:
+    return css.split(selector, 1)[1].split("\n}\n", 1)[0]
+
+
+def _token(block: str, name: str) -> str:
+    match = re.search(rf"--{name}:\s*(#[0-9a-fA-F]{{6}})", block)
     assert match, f"missing token --{name}"
     return match.group(1).lower()
 
@@ -42,39 +47,50 @@ def _contrast_ratio(foreground: str, background: str) -> float:
     return (light + 0.05) / (dark + 0.05)
 
 
-def test_dark_surfaces_and_gold_accent_tokens():
-    """Near-black page, deep charcoal panels, champagne-gold accent."""
+def test_dark_ink_indigo_teal_tokens_no_gold():
+    """Dark theme: ink navy surfaces, indigo primary, teal verified."""
     css = _css()
-    assert _token(css, "page-bg") == "#0c0e12"
-    assert _token(css, "panel-bg") == "#14171f"
-    assert _token(css, "panel-bg-raised") == "#1b1f2a"
-    assert _token(css, "accent") == "#d4af6a"
-    # Gold drives primary actions, progress, and citation chips.
+    assert "#d4af6a" not in css.lower()  # rejected gold is gone
+    dark = _block(css, ':root[data-theme="dark"]')
+    assert _token(dark, "page-bg") == "#081425"
+    assert _token(dark, "zone-library") == "#0f1a2c"
+    assert _token(dark, "zone-inspector") == "#152031"
+    assert _token(dark, "accent-strong") == "#4f46e5"
+    assert _token(dark, "verified-line") == "#0d9488"
+    # Accent drives primary actions, progress, and citation chips.
     assert "accent-color: var(--accent)" in css
     assert ".chip" in css and "border: 1px solid var(--accent)" in css
     assert "background: var(--accent)" in css
 
 
-def test_no_flat_clinical_white_surfaces():
-    """The old warm-paper / white-card look must be gone."""
+def test_light_ivory_coral_chartreuse_tokens():
+    """Light theme: ivory paper, coral primary, chartreuse scope."""
     css = _css()
-    for banned in ("#ffffff", "#f6f4ef", "#fbfaf7"):
-        assert banned not in css, banned
-    assert "#fff" not in css
+    light = _block(css, ':root[data-theme="light"]')
+    assert _token(light, "page-bg") == "#fbf9f5"
+    assert _token(light, "text") == "#1c1917"
+    # Button coral darkened from vivid #d9483b: white on vivid is
+    # 4.25:1 (fails AA); #b83227 is 5.96:1. Vivid stays for borders.
+    assert _token(light, "accent") == "#b83227"
+    assert _token(light, "accent-strong") == "#d9483b"
+    assert _token(light, "scope-pill-bg") == "#d9f99d"
+    assert _token(light, "highlight-bg") == "#d9f99d"
 
 
-def test_text_readable_on_dark_surfaces():
-    """Body text and muted text meet WCAG AA against the page bg."""
+def test_text_readable_both_themes():
+    """Body + muted text meet WCAG AA on every zone surface."""
     css = _css()
-    page_bg = _token(css, "page-bg")
-    text = _token(css, "text")
-    muted = _token(css, "muted")
-    assert _contrast_ratio(text, page_bg) >= 7.0, (text, page_bg)
-    assert _contrast_ratio(muted, page_bg) >= 4.5, (muted, page_bg)
+    for selector in (':root[data-theme="dark"]', ':root[data-theme="light"]'):
+        block = _block(css, selector)
+        text, muted = _token(block, "text"), _token(block, "muted")
+        for surface in ("page-bg", "zone-library", "zone-conversation",
+                        "zone-inspector", "panel-bg-raised"):
+            bg = _token(block, surface)
+            assert _contrast_ratio(text, bg) >= 7.0, (selector, surface)
+            assert _contrast_ratio(muted, bg) >= 4.5, (selector, surface)
 
 
-def test_activity_and_status_states_read_on_dark():
-    """Upload states and status pills keep distinct dark-safe colors."""
+def test_activity_and_status_states_present():
     css = _css()
     for selector in (
         ".activity.activity-done",
@@ -82,16 +98,14 @@ def test_activity_and_status_states_read_on_dark():
         ".doc-status",
         ".turn-decline",
         ".turn-error",
+        ".theme-toggle",
+        ".inspector-badge",
     ):
         assert selector in css, selector
-    assert _token(css, "ok") == "#4ade80"
-    assert _token(css, "error-ink") == "#fca5a5"
 
 
 def test_structure_and_mobile_order_unchanged():
-    """#59 restructured nothing; #90 later added the inspector zone.
-    The dark tokens above are unchanged, the grid is now three-zone,
-    and the single-column mobile order is still #58's."""
+    """#90 three-zone grid; single-column mobile order still #58's."""
     css = _css()
     assert '"upload conversation inspector"' in css
     assert '"library conversation inspector"' in css

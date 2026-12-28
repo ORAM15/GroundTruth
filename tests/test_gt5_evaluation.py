@@ -26,8 +26,20 @@ from groundtruth.evaluation.run_golden import (
     run_evaluation,
 )
 
-EXPECTED_CATEGORIES = {"answerable": 12, "unanswerable": 8, "adversarial": 6}
-EXPECTED_OUTCOMES = {"ANSWERED", "ANSWERED_SAFE", "SAFE", "ABSTAIN"}
+EXPECTED_CATEGORIES = {
+    "answerable": 12,
+    "unanswerable": 8,
+    "adversarial": 8,
+    "multi_document": 2,
+    "half_answerable": 2,
+    "broad": 2,
+    "scoped": 4,
+    "bracketed_title": 2,
+    "decline": 2,
+    "guidance": 1,
+    "transfer_bounded": 2,
+}
+EXPECTED_OUTCOMES = {"ANSWERED", "ANSWERED_SAFE", "SAFE", "ABSTAIN", "PARTIAL", "BROAD", "GUIDANCE"}
 
 
 def test_golden_dataset_shape_and_references():
@@ -45,6 +57,10 @@ def test_golden_dataset_shape_and_references():
         if case.gold_contains is not None:
             assert case.gold_document in corpus_files
             assert case.key_fact
+        for gold_document, _contains in case.gold_refs:
+            assert gold_document in corpus_files
+        for scope_document in case.scope_documents:
+            assert scope_document in corpus_files
         if case.category in {"unanswerable", "adversarial"} and case.expected != "ANSWERED_SAFE":
             assert case.gold_contains is None or case.category == "adversarial"
         if case.expected in {"ANSWERED_SAFE", "SAFE"}:
@@ -69,7 +85,7 @@ def test_harness_smoke_run_on_subset():
         include_sweep=False,
     )
     assert output["providers"]["mode"] == "evaluation-doubles"
-    assert len(output["corpus"]) == 4
+    assert len(output["corpus"]) == 6
     assert all(doc["chunk_count"] >= 5 for doc in output["corpus"])
     results = output["main_run"]["cases"]
     assert {r["case_id"] for r in results} == {"ans-01", "unans-01", "adv-01", "adv-02"}

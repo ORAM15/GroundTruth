@@ -327,10 +327,10 @@ def test_broad_ui_markers_exist_in_script_and_styles():
     static_dir = Path(groundtruth.api.__file__).parent / "static"
     js = (static_dir / "app.js").read_text(encoding="utf-8")
     css = (static_dir / "style.css").read_text(encoding="utf-8")
-    assert "function renderBroadSections(payload, turnId, byChunkId, evidenceIndex)" in js
+    assert "function renderBroadSections(payload, turnId, byChunkId, evidenceIndex, evidenceByChunkId)" in js
     assert 'makeEl("h4", "broad-section-heading", section.sub_question)' in js
     assert '"What this does not cover"' in js
-    assert "renderBroadSections(payload, turnId, byChunkId, evidenceIndex)" in js
+    assert "renderBroadSections(payload, turnId, byChunkId, evidenceIndex, evidenceByChunkId)" in js
     assert ".broad-sections {" in css
     assert ".broad-section-heading {" in css
     assert ".broad-section-not_found .broad-section-text" in css

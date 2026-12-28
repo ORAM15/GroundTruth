@@ -3,7 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>GroundTruth — evidence-grounded document QA</title>
+<script>
+/* Theme before first paint (no flash): saved choice wins, otherwise
+ * the operating system's prefers-color-scheme. */
+(function () {
+  var saved = null;
+  try { saved = window.localStorage.getItem("gt-theme"); } catch (e) { saved = null; }
+  var theme = saved === "dark" || saved === "light" ? saved
+    : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+        ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.style.backgroundColor = theme === "light" ? "#fbf9f5" : "#081425";
+  document.documentElement.style.colorScheme = theme;
+})();
+</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -17,6 +32,7 @@
       </div>
     </div>
     <div class="header-meta">
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light theme">Light theme</button>
       <span class="library-count"><span id="library-count">0</span> in evidence</span>
       <div class="status" title="Service status from /ready">
         <span id="status-dot" class="status-dot status-unknown" aria-hidden="true"></span>
@@ -93,7 +109,20 @@
     <p id="ask-state" class="state-line" role="status"></p>
     <div id="error-banner" class="error-banner" role="alert" hidden></div>
   </section>
+  <!-- Evidence inspector (#90): clicking a citation chip opens the
+       exact document, page and verbatim quote here. Desktop: right
+       zone. Narrow screens: drawer / bottom sheet over the page. -->
+  <aside class="panel inspector-panel" id="inspector" aria-labelledby="inspector-heading">
+    <div class="inspector-head">
+      <h2 id="inspector-heading" tabindex="-1">Evidence inspector</h2>
+      <button type="button" id="inspector-close" class="text-button inspector-close" aria-label="Close evidence inspector">Close</button>
+    </div>
+    <div id="inspector-body" class="inspector-body">
+      <p class="inspector-empty">Click a citation chip on an answer to check it here: the exact document, page and quoted passage, highlighted.</p>
+    </div>
+  </aside>
 </main>
+<div id="inspector-backdrop" class="inspector-backdrop" hidden></div>
 
 <footer>
   <p>GroundTruth answers only from stored evidence and verifies every citation before showing an answer. When the evidence is not enough, it says so — plainly, and without inventing a source.</p>

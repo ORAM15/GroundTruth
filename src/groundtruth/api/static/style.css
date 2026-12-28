@@ -239,6 +239,85 @@ h1 { margin: 0; font-size: 1.7rem; line-height: 1.1; }
 
 .status-dot.status-ready { background: var(--verified-line); }
 .status-dot.status-down { background: var(--decline-line); }
+.status-dot.status-waking {
+  background: var(--accent);
+  animation: waking-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes waking-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* Cold-start waking panel (#96): plain-words state while the free
+ * server wakes, in both owner themes via the shared variables. */
+.waking-panel {
+  max-width: 1440px;
+  margin: 1rem auto 0;
+  padding: 0.9rem 1.1rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  border-radius: 20px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--text);
+}
+
+.waking-panel[hidden] { display: none; }
+
+.waking-copy { flex: 1 1 320px; min-width: 0; }
+
+.waking-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.waking-detail {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.waking-progress {
+  flex: 1 1 160px;
+  height: 0.45rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line-soft);
+}
+
+.waking-progress-bar {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-strong), var(--verified-line));
+  animation: waking-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes waking-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+.waking-elapsed {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--muted);
+  min-width: 5.5rem;
+}
+
+.waking-retry { flex: 0 0 auto; }
+
+@media (max-width: 640px) {
+  .waking-panel { margin: 0.75rem 0.75rem 0; }
+  .waking-progress { flex-basis: 100%; order: 3; }
+}
 
 /* ---------------- layout: three distinct zones ---------------- */
 

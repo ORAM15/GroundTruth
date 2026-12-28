@@ -138,12 +138,85 @@ async function readUploadRejection(response) {
 
 /* ---------------- status ---------------- */
 
-async function refreshStatus() {
+/* Issue #96: honest cold-start UX. The free Render instance sleeps
+ * when idle; the first /ready request can hang for up to a minute
+ * while it wakes. If the first check has not answered within a few
+ * seconds we say so plainly (waking panel + elapsed counter +
+ * retry), instead of leaving "checking status…" up with no
+ * explanation. Any definitive answer (ready / store unavailable /
+ * not configured / service error) hides the panel: waking is only
+ * ever claimed while the request is genuinely still pending or
+ * being retried after a network-level failure. */
+const WAKING_SHOW_AFTER_MS = 2500;
+const WAKING_MAX_ATTEMPTS = 6;
+const WAKING_RETRY_DELAY_MS = 8000;
+let wakingAttempts = 0;
+let wakingStartedAt = null;
+let wakingElapsedTimer = null;
+let wakingRetryTimer = null;
+let statusCheckSeq = 0;
+
+function showWakingPanel(detail) {
+  const panel = $("waking-panel");
+  if (!panel) return;
+  if (detail) $("waking-detail").textContent = detail;
+  panel.hidden = false;
+  $("status-dot").className = "status-dot status-waking";
+  $("status-text").textContent = "Waking the demo server…";
+  if (wakingStartedAt === null) wakingStartedAt = Date.now();
+  const tick = () => {
+    const seconds = Math.floor((Date.now() - wakingStartedAt) / 1000);
+    $("waking-elapsed").textContent =
+      seconds > 0 ? "Waiting " + seconds + "s" : "";
+  };
+  tick();
+  if (!wakingElapsedTimer) wakingElapsedTimer = window.setInterval(tick, 1000);
+}
+
+function hideWakingPanel() {
+  const panel = $("waking-panel");
+  if (panel) panel.hidden = true;
+  if (wakingElapsedTimer) window.clearInterval(wakingElapsedTimer);
+  /* A pending auto-retry must not resurrect the panel after a
+   * definitive answer already arrived (#96 review B3). */
+  if (wakingRetryTimer) window.clearTimeout(wakingRetryTimer);
+  wakingRetryTimer = null;
+  wakingElapsedTimer = null;
+  wakingStartedAt = null;
+}
+
+function scheduleWakingRetry() {
+  if (wakingRetryTimer) return;
+  wakingRetryTimer = window.setTimeout(() => {
+    wakingRetryTimer = null;
+    refreshStatus({ waking: true });
+    refreshDocuments();
+  }, WAKING_RETRY_DELAY_MS);
+}
+
+async function refreshStatus(options) {
+  const waking = Boolean(options && options.waking);
+  /* Generation counter (#96 review B4): overlapping checks (waking
+   * retry, manual retry, post-ask refresh) resolve out of order;
+   * only the newest check may touch the UI, stale resolutions are
+   * dropped instead of resurrecting the waking panel over Ready. */
+  const seq = ++statusCheckSeq;
   const dot = $("status-dot");
   const text = $("status-text");
   const banner = $("error-banner");
+  let slowTimer = null;
+  if (waking) {
+    wakingAttempts += 1;
+    slowTimer = window.setTimeout(() => {
+      if (seq === statusCheckSeq) showWakingPanel();
+    }, WAKING_SHOW_AFTER_MS);
+  }
   try {
     const response = await fetch("/ready");
+    if (slowTimer) window.clearTimeout(slowTimer);
+    if (seq !== statusCheckSeq) return;
+    hideWakingPanel();
+    wakingAttempts = 0;
     if (response.ok) {
       dot.className = "status-dot status-ready";
       text.textContent = "Ready — evidence library available";
@@ -166,7 +239,8 @@ async function refreshStatus() {
       banner.textContent = "";
     } else if (response.status === 503) {
       /* Store exists but temporarily unreachable (e.g. free-tier
-       * allowance exhausted): documents are not gone. */
+       * allowance exhausted): documents are not gone. This is a
+       * definitive answer, not a cold start — no waking claim. */
       text.textContent = "Document store temporarily unavailable — please try again later";
       banner.textContent =
         "The document store is temporarily unavailable, so the library " +
@@ -177,6 +251,24 @@ async function refreshStatus() {
       text.textContent = "Service error — please try again later";
     }
   } catch (err) {
+    if (slowTimer) window.clearTimeout(slowTimer);
+    if (seq !== statusCheckSeq) return;
+    if (waking && wakingAttempts < WAKING_MAX_ATTEMPTS) {
+      /* Network-level failure during wake-up (the sleeping instance
+       * dropped the request): keep the honest waking state and
+       * retry on a bounded schedule instead of declaring the
+       * service unreachable. */
+      showWakingPanel(
+        "The free server sleeps when nobody is using it and may " +
+        "still be waking up. Retrying automatically — the first visit can " +
+        "take up to a minute. Your documents are stored separately " +
+        "and are not affected."
+      );
+      scheduleWakingRetry();
+      return;
+    }
+    hideWakingPanel();
+    wakingAttempts = 0;
     dot.className = "status-dot status-down";
     text.textContent = "Cannot reach the service — check your connection and try again";
   }
@@ -294,6 +386,12 @@ function renderDocuments(documents) {
   }
   clearChildren(list);
   empty.hidden = documents.length > 0;
+  if (documents.length === 0) {
+    /* Only a loaded, genuinely empty list may claim emptiness; the
+     * initial markup says "Loading…" so a cold start never reports
+     * an empty library it has not seen yet (#96). */
+    empty.textContent = "No documents stored yet. Upload a PDF to begin.";
+  }
   libraryHasNonStored = documents.some(
     (doc) => doc.status && doc.status !== "stored"
   );
@@ -1355,7 +1453,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   $("export-button").addEventListener("click", exportWorkspace);
-  refreshStatus();
+  $("waking-retry").addEventListener("click", () => {
+    /* Manual retry always acts, even while a check hangs: the new
+     * check supersedes the in-flight one via the generation counter. */
+    wakingAttempts = 0;
+    refreshStatus({ waking: true });
+    refreshDocuments();
+  });
+  refreshStatus({ waking: true });
   refreshWorkspace();
   refreshDocuments();
 });

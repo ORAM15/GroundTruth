@@ -330,7 +330,7 @@ def test_broad_ui_markers_exist_in_script_and_styles():
     assert "function renderBroadSections(payload, turnId, byChunkId, evidenceIndex, evidenceByChunkId)" in js
     assert 'makeEl("h4", "broad-section-heading", section.sub_question)' in js
     assert '"What this does not cover"' in js
-    assert "renderBroadSections(payload, turnId, byChunkId, evidenceIndex)" in js
+    assert "renderBroadSections(payload, turnId, byChunkId, evidenceIndex, evidenceByChunkId)" in js
     assert ".broad-sections {" in css
     assert ".broad-section-heading {" in css
     assert ".broad-section-not_found .broad-section-text" in css

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -23,6 +24,11 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from groundtruth.api.observability import (
+    CountingEmbeddingProvider,
+    CountingGenerationProvider,
+    QueryObservation,
+)
 from groundtruth.domain.models import Document
 from groundtruth.evidence import jobs, store
 from groundtruth.evidence.db import create_session_factory
@@ -1834,6 +1840,59 @@ def query(
     embedding_provider: EmbeddingProviderDep,
     generation_provider: GenerationProviderDep,
 ) -> QueryResponse:
+    """Issue #92: one structured observability log line per query.
+
+    The wrapper owns the observation (request id, counters, timers);
+    the implementation below is unchanged trust behaviour. Provider
+    wrappers count embedding/generation calls; the log carries counts
+    and timings only — never question/document text or ids (see
+    groundtruth.api.observability).
+    """
+    observation = QueryObservation()
+    scope_ids = _requested_scope_ids(request)
+    observation.scope_size = len(scope_ids) if scope_ids else None
+    wrapped_embedding = (
+        CountingEmbeddingProvider(embedding_provider, observation)
+        if embedding_provider is not None
+        else None
+    )
+    wrapped_generation = (
+        CountingGenerationProvider(generation_provider, observation)
+        if generation_provider is not None
+        else None
+    )
+    try:
+        response = _query_impl(
+            request,
+            session_factory,
+            wrapped_embedding,
+            wrapped_generation,
+            observation,
+        )
+    except HTTPException as exc:
+        observation.emit(decision="ERROR", status_code=exc.status_code)
+        raise
+    except (OperationalError, InterfaceError, PoolTimeoutError):
+        # Converted to an honest 503 by _store_unavailable (#86); the
+        # log must say what the client got, not 500 (review B4).
+        observation.emit(decision="ERROR", status_code=503)
+        raise
+    except Exception:
+        observation.emit(decision="ERROR", status_code=500)
+        raise
+    observation.evidence_count = len(response.evidence)
+    observation.citation_count = len(response.citations)
+    observation.emit(decision=response.decision, status_code=200)
+    return response
+
+
+def _query_impl(
+    request: QueryRequest,
+    session_factory,
+    embedding_provider,
+    generation_provider,
+    observation: QueryObservation,
+) -> QueryResponse:
     # Trust behavior: until an evidence store is configured, never fabricate an answer.
     scope_ids = _requested_scope_ids(request)
     if session_factory is None:
@@ -1922,6 +1981,7 @@ def query(
         )
 
     def run_search(text: str, top_k: int, doc_ids=None):
+        search_started = time.perf_counter()
         try:
             return retrieval_service.search(
                 session_factory,
@@ -1942,6 +2002,10 @@ def query(
                     "could not be searched. Please try again."
                 ),
             ) from exc
+        finally:
+            observation.record_search(
+                (time.perf_counter() - search_started) * 1000.0
+            )
 
     # Issue #69 partial answers: a visibly compound question is split
     # in code and each part is retrieved and gated on its own. Only

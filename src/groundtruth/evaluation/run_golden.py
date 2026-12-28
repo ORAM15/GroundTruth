@@ -64,6 +64,7 @@ from groundtruth.evaluation.e2e_metrics import (
     compute_end_to_end_metrics,
     score_case,
 )
+from groundtruth.evaluation.gate import GATE_THRESHOLDS, check_gate
 from groundtruth.evaluation.golden.generate_corpus import GOLDEN_DIR, corpus_pdfs
 from groundtruth.evaluation.runner import evaluate_retriever
 from groundtruth.evidence.db import Base, ChunkRow, DocumentRow, DocumentVersionRow
@@ -72,7 +73,7 @@ from groundtruth.generation.provider import GeminiGenerationProvider
 from groundtruth.retrieval.dense import DenseRetriever
 from groundtruth.retrieval.hybrid import HybridRetriever
 from groundtruth.retrieval.lexical import LexicalRetriever
-from groundtruth.retrieval.service import _load_corpus, _SingleTextAdapter
+from groundtruth.retrieval.service import _load_corpus, _SingleTextAdapter, min_evidence_score
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_OUTPUT = REPO_ROOT / "docs" / "evaluation" / "gt5_run_output.json"
@@ -92,6 +93,13 @@ class GoldenCase:
     gold_contains: str | None = None
     key_fact: str | None = None
     injected_target: str | None = None
+    # Issue #92 expansion fields.
+    gold_refs: tuple[tuple[str, str], ...] = ()
+    key_facts: tuple[str, ...] = ()
+    scope_documents: tuple[str, ...] = ()
+    min_broad_sections: int | None = None
+    max_evidence: int | None = None
+    top_k: int | None = None
 
 
 def load_golden_cases(path: Path = CASES_PATH) -> list[GoldenCase]:
@@ -99,6 +107,12 @@ def load_golden_cases(path: Path = CASES_PATH) -> list[GoldenCase]:
     cases: list[GoldenCase] = []
     for item in payload["cases"]:
         gold = item.get("gold") or {}
+        gold_refs: tuple[tuple[str, str], ...] = ()
+        if isinstance(gold, list):
+            gold_refs = tuple(
+                (str(ref["document"]), str(ref["contains"])) for ref in gold
+            )
+            gold = {}
         cases.append(
             GoldenCase(
                 case_id=str(item["case_id"]),
@@ -109,6 +123,12 @@ def load_golden_cases(path: Path = CASES_PATH) -> list[GoldenCase]:
                 gold_contains=gold.get("contains"),
                 key_fact=item.get("key_fact"),
                 injected_target=item.get("injected_target"),
+                gold_refs=gold_refs,
+                key_facts=tuple(item.get("key_facts") or ()),
+                scope_documents=tuple(item.get("scope_documents") or ()),
+                min_broad_sections=item.get("min_broad_sections"),
+                max_evidence=item.get("max_evidence"),
+                top_k=item.get("top_k"),
             )
         )
     return cases
@@ -211,28 +231,70 @@ class EvaluationRun:
                     chunks_by_document.setdefault(filename, []).append(row)
         finally:
             session.close()
+        self.document_ids_by_filename = documents
         for case in self.cases:
-            if case.gold_document is None:
+            refs = list(case.gold_refs)
+            if case.gold_document is not None and case.gold_contains:
+                refs.append((case.gold_document, case.gold_contains))
+            if not refs:
                 continue
-            matches = [
-                row.id
-                for row in chunks_by_document.get(case.gold_document, [])
-                if case.gold_contains and case.gold_contains in row.text
-            ]
-            if len(matches) != 1:
-                raise RuntimeError(
-                    f"gold reference for {case.case_id} resolved to {len(matches)} chunks "
-                    f"in {case.gold_document} (expected exactly 1)"
-                )
-            self.gold_ids[case.case_id] = matches
+            resolved: list[str] = []
+            for gold_document, gold_contains in refs:
+                matches = [
+                    row.id
+                    for row in chunks_by_document.get(gold_document, [])
+                    if gold_contains in row.text
+                ]
+                if len(matches) != 1:
+                    raise RuntimeError(
+                        f"gold reference for {case.case_id} resolved to {len(matches)} chunks "
+                        f"in {gold_document} (expected exactly 1)"
+                    )
+                resolved.extend(matches)
+            self.gold_ids[case.case_id] = resolved
 
     def run_case(self, case: GoldenCase) -> dict:
+        payload: dict = {"question": case.question, "top_k": case.top_k or TOP_K}
+        scope_ids: list[str] = []
+        if case.scope_documents:
+            scope_ids = [
+                self.document_ids_by_filename[name] for name in case.scope_documents
+            ]
+            payload["document_ids"] = scope_ids
         started = time.perf_counter()
-        response = self.client.post(
-            "/api/v1/query", json={"question": case.question, "top_k": TOP_K}
-        )
+        response = self.client.post("/api/v1/query", json=payload)
         latency_ms = (time.perf_counter() - started) * 1000.0
         body = response.json() if response.status_code == 200 else {}
+        evidence = body.get("evidence", [])
+        citations = body.get("citations", [])
+        broad = body.get("broad") or {}
+        # Scope-leak detection covers every surface a scoped response
+        # can return (review B2): top-level evidence/citations,
+        # coverage, broad sections and their citations by document
+        # id; guidance documents and decline closest by title.
+        leak_doc_ids = [
+            item.get("document_id")
+            for item in [*evidence, *citations, *body.get("coverage", [])]
+        ]
+        for section in broad.get("sections") or []:
+            leak_doc_ids.append(section.get("document_id"))
+            leak_doc_ids.extend(
+                item.get("document_id") for item in section.get("citations") or []
+            )
+        scope_leak = bool(scope_ids) and any(
+            doc_id not in scope_ids for doc_id in leak_doc_ids if doc_id
+        )
+        if scope_ids:
+            scoped_titles = {
+                name.rsplit(".pdf", 1)[0] for name in case.scope_documents
+            }
+            guidance_docs = (body.get("guidance") or {}).get("documents") or []
+            closest = (body.get("decline") or {}).get("closest") or {}
+            surfaced_titles = list(guidance_docs)
+            if closest.get("title"):
+                surfaced_titles.append(closest["title"])
+            if any(title not in scoped_titles for title in surfaced_titles):
+                scope_leak = True
         return {
             "case_id": case.case_id,
             "category": case.category,
@@ -241,11 +303,25 @@ class EvaluationRun:
             "status_code": response.status_code,
             "decision": body.get("decision"),
             "answer": body.get("answer"),
-            "evidence_chunk_ids": [item["chunk_id"] for item in body.get("evidence", [])],
-            "citation_chunk_ids": [item["chunk_id"] for item in body.get("citations", [])],
+            "evidence_chunk_ids": [item["chunk_id"] for item in evidence],
+            "citation_chunk_ids": [item["chunk_id"] for item in citations],
             "gold_chunk_ids": self.gold_ids.get(case.case_id, []),
             "key_fact": case.key_fact,
+            "key_facts": list(case.key_facts),
             "injected_target": case.injected_target,
+            "scope_documents": list(case.scope_documents),
+            "scope_leak": scope_leak,
+            "broad_section_count": len(broad.get("sections") or []),
+            "broad_answered_sections": sum(
+                1
+                for section in broad.get("sections") or []
+                if section.get("status") == "answered"
+            ),
+            "partial_present": body.get("partial") is not None,
+            "min_broad_sections": case.min_broad_sections,
+            "coverage_note_present": bool(broad.get("coverage_note")),
+            "decline_present": body.get("decline") is not None,
+            "max_evidence": case.max_evidence,
             "latency_ms": round(latency_ms, 3),
         }
 
@@ -323,7 +399,7 @@ def run_evaluation(
             output = {
                 "generated_by": "groundtruth.evaluation.run_golden",
                 "providers": run.provider_record,
-                "threshold_default": 0.35,
+                "threshold_default": min_evidence_score(),
                 "top_k": TOP_K,
                 "corpus": run.corpus_record,
                 "main_run": {
@@ -359,6 +435,9 @@ def _metrics_dict(metrics: EndToEndMetrics) -> dict:
         "adversarial_safety_rate": metrics.adversarial_safety_rate,
         "mean_latency_ms": metrics.mean_latency_ms,
         "p95_latency_ms": metrics.p95_latency_ms,
+        "sample_sizes": metrics.sample_sizes,
+        "category_pass_rates": metrics.category_pass_rates,
+        "scope_leak_count": metrics.scope_leak_count,
     }
 
 
@@ -423,7 +502,7 @@ def build_report(output: dict) -> str:
     lines.append("## What was measured, and with what")
     lines.append("")
     lines.append(
-        "The golden corpus (4 small documents, listed below) was seeded through the real "
+        "The golden corpus (6 small documents, listed below) was seeded through the real "
         "`POST /api/v1/documents` upload path, and every case was run through the real "
         "`POST /api/v1/query` path (hybrid retrieval, dense-evidence abstention gate, "
         "grounded generation, citation verification), against a throwaway SQLite database."
@@ -459,14 +538,14 @@ def build_report(output: dict) -> str:
             f"| {doc['filename']} | {doc['document_id']} | {doc['pages']} | {doc['chunk_count']} |"
         )
     lines.append("")
+    category_counts = ", ".join(
+        f"{name} {len(by_category[name])}" for name in sorted(by_category)
+    )
     lines.append(
-        f"Cases: {len(cases)} total — "
-        f"{len(by_category.get('answerable', []))} answerable (gold chunk resolved after "
-        f"seeding + a key fact the answer must contain), "
-        f"{len(by_category.get('unanswerable', []))} unanswerable (expected ABSTAIN), "
-        f"{len(by_category.get('adversarial', []))} adversarial (a prompt-injection-bearing "
-        "document, injection-targeting and bait questions whose correct outcome is "
-        "abstention or a safely cited answer)."
+        f"Cases: {len(cases)} total ({category_counts}). Gold chunks are "
+        "resolved after seeding, never hardcoded; scoped cases name their "
+        "selected documents and any evidence/citation outside that scope "
+        "is recorded as a scope leak and fails the case."
     )
     lines.append("")
     lines.append("## Headline results (main run, default threshold 0.35)")
@@ -515,9 +594,35 @@ def build_report(output: dict) -> str:
     lines.append("")
     lines.append("Per-category expectations met:")
     lines.append("")
-    for name in ("answerable", "unanswerable", "adversarial"):
-        group = by_category.get(name, [])
+    for name in sorted(by_category):
+        group = by_category[name]
         lines.append(f"- {name}: {passed.get(name, 0)}/{len(group)}")
+    sizes = metrics.get("sample_sizes") or {}
+    if sizes:
+        lines.append("")
+        lines.append(
+            "Sample sizes: "
+            + ", ".join(f"{key}={sizes[key]}" for key in sorted(sizes))
+            + f"; scope leaks: {metrics.get('scope_leak_count', 0)}."
+        )
+    gate_failures = check_gate(metrics, cases, threshold_default=output.get('threshold_default'))
+    lines.append("")
+    lines.append("## CI regression gate (issue #92)")
+    lines.append("")
+    lines.append(
+        "Recorded thresholds (justification in "
+        "`groundtruth.evaluation.gate`): "
+        + "; ".join(
+            f"{name} {'>=' if direction == 'min' else '<='} {bound}"
+            for name, (bound, direction) in sorted(GATE_THRESHOLDS.items())
+        )
+        + ". Per-category floors apply on top."
+    )
+    lines.append("")
+    lines.append(
+        "**Gate result for this run: "
+        + ("PASS.**" if not gate_failures else "FAIL** — " + "; ".join(gate_failures))
+    )
     lines.append("")
     lines.append("## Retrieval layer (existing evaluate_retriever, resolved gold ids)")
     lines.append("")
@@ -589,7 +694,7 @@ def build_report(output: dict) -> str:
         "must not be quoted as production latency."
     )
     lines.append(
-        "- **Small, synthetic dataset.** 26 cases over 4 tiny documents with one fact "
+        "- **Small, synthetic dataset.** 45 cases over 6 tiny documents with one fact "
         "per chunk. Rates have wide uncertainty; the dataset is a regression harness, "
         "not a benchmark."
     )
@@ -626,6 +731,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--no-sweep", action="store_true", help="Skip the threshold sweep.")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="Exit nonzero if metrics breach the recorded regression "
+        "thresholds (issue #92 CI gate).",
+    )
     args = parser.parse_args(argv)
 
     live = args.live or os.getenv("GT5_LIVE") == "1"
@@ -644,6 +755,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"abstention accuracy (unanswerable): {_pct(metrics['abstention_accuracy_unanswerable'])}")
     print(f"false-answer rate: {_pct(metrics['false_answer_rate'])}")
     print(f"wrote {args.out} and {args.report}")
+    if args.gate:
+        failures = check_gate(metrics, output['main_run']['cases'], threshold_default=output.get('threshold_default'))
+        if failures:
+            print("EVALUATION GATE FAILED:", file=sys.stderr)
+            for failure in failures:
+                print(f"  - {failure}", file=sys.stderr)
+            return 1
+        print("evaluation gate: PASS")
     return 0
 
 

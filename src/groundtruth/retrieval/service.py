@@ -996,14 +996,33 @@ def _search_in_session(session, provider, question, *, top_k, threshold, scope_i
                 )[:per_document_cap]
             )
         # Fused scores are per-document RRF ranks, so comparing them
-        # across documents is approximate — but it preserves the
-        # within-document order that matters, and the deterministic
-        # tie-break (chunk ordinal, then chunk id) keeps the merge
-        # stable when two documents' top chunks tie.
+        # across documents is approximate — every document's rank-1
+        # chunk ties. Issue #92's expanded golden set exposed the
+        # ordinal-only tie-break putting an irrelevant document's
+        # first chunk at the head of the evidence (and therefore the
+        # generation prompt), ahead of the chunk that cleared the
+        # gate. Break fused ties by dense score first, then the
+        # deterministic ordinal/id tie-break.
+        dense_by_chunk = {row.chunk_id: row.score for row in dense_rows}
+        # Lexical seeds outside the dense cap have no score yet;
+        # fetch theirs (bounded by seed count) so they do not sink
+        # to -inf below irrelevant tied seeds (review, issue #92).
+        missing_seed_scores = {
+            result.chunk.chunk_id
+            for result in seeds
+            if result.chunk.chunk_id not in dense_by_chunk
+        }
+        if missing_seed_scores:
+            dense_by_chunk.update(
+                _dense_scores_for(
+                    session, missing_seed_scores, query_vector, dialect_name
+                )
+            )
         ordered = sorted(
             seeds,
             key=lambda result: (
                 -result.score,
+                -dense_by_chunk.get(result.chunk.chunk_id, float("-inf")),
                 result.chunk.ordinal,
                 result.chunk.chunk_id,
             ),

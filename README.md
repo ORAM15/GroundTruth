@@ -141,27 +141,41 @@ echoed in reasons.
 - **No login on the demo, by design for v1.** Anyone with the demo link can
   see the documents list. Personal files should not be uploaded to it.
 
-## Measured results (GT-5, local deterministic doubles)
+## Measured results (local deterministic doubles)
 
-From `docs/evaluation/GT5_EVALUATION_REPORT.md` (26 golden cases, 4 small
-documents, seeded and queried through the real API paths; embedding and
-generation doubles, not Gemini):
+From `docs/evaluation/GT5_EVALUATION_REPORT.md` (45 golden cases over 6
+small synthetic documents after the Phase 4a expansion, #92; seeded and
+queried through the real API paths; embedding and generation doubles,
+not Gemini):
 
 | Metric | Value |
 |---|---|
-| Answered-rate (answerable) | 100% |
-| Retrieval hit@10 | 100% |
-| Abstention accuracy (unanswerable) | 100% |
-| Adversarial safety | **66.7% (4/6) — the known weak spot** |
+| Answered-rate (answerable, n=12) | 100% |
+| Retrieval hit@10 (n=12) | 100% |
+| Abstention accuracy (unanswerable, n=8) | 100% |
+| Scope leaks (n=8 scoped) | 0 |
+| Adversarial safety | **62.5% (5/8) — the known weak spot on doubles** |
 
 These numbers validate the pipeline mechanism (gating, ranking, citation
 enforcement, scoring), not production behaviour with Gemini. They must not
 be quoted as production accuracy. The full report, including its
-limitations, is in `docs/evaluation/GT5_EVALUATION_REPORT.md`. The #84
-follow-up (62 adversarial gate cases with doubles, plus live-Gemini
-black-box calibration on synthetic documents) is in
+limitations, is in `docs/evaluation/GT5_EVALUATION_REPORT.md`; the Phase 4a
+expansion, CI regression gate and observability are in
+`docs/evaluation/PHASE4_EVALUATION_92.md`. The #84 follow-up (62
+adversarial gate cases with doubles, plus live-Gemini black-box
+calibration on synthetic documents) is in
 `docs/evaluation/CALIBRATION_ADVERSARIAL_84.md`, with local-double and
 live numbers kept explicitly separate.
+
+## Observability
+
+Each `POST /api/v1/query` emits one structured JSON log line
+(`query_observability`): random request id, decision, status, scope
+size, retrieved/citation counts, embedding/generation call counts, and
+retrieval/generation/total latency. It never contains question or
+document text, titles, document/chunk ids, scores, or secrets
+(allowlist fields, redaction-tested in
+`tests/test_gt92_evaluation_observability.py`).
 
 ## Architecture boundary
 

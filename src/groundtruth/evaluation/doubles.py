@@ -106,9 +106,39 @@ class TopEvidenceGenerationProvider:
     def generate(self, prompt: str) -> str:
         self.calls += 1
         self.prompts.append(prompt)
-        match = _EVIDENCE_BLOCK.search(prompt)
-        if match is None:
+        matches = list(_EVIDENCE_BLOCK.finditer(prompt))
+        if not matches:
             return "The evidence does not answer the question."
+        # Issue #92 multi-document cases: a compound prompt (two
+        # question marks in the QUESTION region) is answered from the
+        # top block of each of up to two distinct documents, the
+        # scripted analogue of a compliant model answering both parts.
+        question_region = prompt.split("QUESTION:", 1)[-1]
+        if question_region.count("?") >= 2:
+            # One block per question part: the block sharing the most
+            # content tokens with that part (ties keep prompt order),
+            # never reusing a block. This mirrors a compliant model
+            # answering each part from its own evidence; it does not
+            # judge answerability (the gate already did).
+            parts = [part for part in question_region.split("?") if part.strip()]
+            chosen, used = [], set()
+            for part in parts[:2]:
+                part_tokens = set(tokenize(part))
+                best, best_overlap = None, -1
+                for match in matches:
+                    if match.group(1) in used:
+                        continue
+                    overlap = len(part_tokens & set(tokenize(match.group(2))))
+                    if overlap > best_overlap:
+                        best, best_overlap = match, overlap
+                if best is not None and best_overlap > 0:
+                    used.add(best.group(1))
+                    chosen.append(best)
+            if len(chosen) == 2:
+                return "\n\n".join(self._answer_block(m) for m in chosen)
+        return self._answer_block(matches[0])
+
+    def _answer_block(self, match) -> str:
         chunk_id, block = match.group(1), match.group(2).strip()
         lines = block.splitlines()
         title, page, text = "Untitled document", None, block

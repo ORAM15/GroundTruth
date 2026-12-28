@@ -186,7 +186,9 @@ def test_small_doc_stays_synchronous(client):
         "pages_with_text",
         "chunks",
         "duplicate",
+        "workspace_id",  # issue #94: owning workspace, additive
     }
+    assert body["workspace_id"] == "public-demo"
 
     listed = test_client.get("/api/v1/documents").json()
     assert len(listed) == 1

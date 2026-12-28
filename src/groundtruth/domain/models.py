@@ -61,3 +61,6 @@ class Document:
     created_at: datetime
     metadata: dict[str, Any] = field(default_factory=dict)
     versions: tuple[DocumentVersion, ...] = ()
+    # Issue #94: owning workspace; public demo unless a signed-in
+    # user's private upload says otherwise.
+    workspace_id: str = "public-demo"

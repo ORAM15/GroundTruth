@@ -373,6 +373,17 @@ function renderDocuments(documents) {
       });
       side.appendChild(retry);
     }
+    if (doc.workspace_id && doc.workspace_id !== "public-demo") {
+      side.appendChild(makeEl("span", "doc-status", "Private"));
+      const del = makeEl("button", "doc-retry-button", "Delete");
+      del.type = "button";
+      del.setAttribute("aria-label", "Delete " + name);
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        deleteDocument(doc);
+      });
+      side.appendChild(del);
+    }
     item.appendChild(side);
     if (status === "stored") {
       /* Clicking the card body toggles selection too (#65 behaviour,
@@ -390,6 +401,73 @@ function renderDocuments(documents) {
 
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
+/* Issue #94: workspace/auth state. The ID token (when a
+ * provider integration has stored one) is attached to API calls;
+ * with no token the UI is the public demo and shows no fake login.
+ * The badge text comes from /api/v1/workspaces, never assumed. */
+function authHeaders() {
+  try {
+    const token = window.sessionStorage.getItem("gt-id-token");
+    return token ? { Authorization: "Bearer " + token } : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+let workspaceState = { auth_configured: false, authenticated: false };
+
+async function refreshWorkspace() {
+  const badge = $("workspace-badge");
+  try {
+    const response = await fetch("/api/v1/workspaces", { headers: authHeaders() });
+    if (response.status === 401) {
+      /* Expired/invalid token: clear it so the UI recovers as
+       * anonymous instead of attaching a dead token forever. */
+      try { window.sessionStorage.removeItem("gt-id-token"); } catch (e) {}
+      const retry = await fetch("/api/v1/workspaces");
+      if (!retry.ok) throw new Error("workspace check failed");
+      workspaceState = await retry.json();
+      badge.textContent = workspaceState.auth_configured
+        ? "Public demo (read-only)"
+        : "Public demo";
+      $("export-button").hidden = true;
+      return;
+    }
+    if (!response.ok) throw new Error("workspace check failed");
+    workspaceState = await response.json();
+  } catch (e) {
+    workspaceState = { auth_configured: false, authenticated: false };
+  }
+  badge.textContent = workspaceState.authenticated
+    ? "Private workspace + public demo"
+    : workspaceState.auth_configured
+      ? "Public demo (read-only)"
+      : "Public demo";
+  $("export-button").hidden = !workspaceState.authenticated;
+}
+
+async function exportWorkspace() {
+  const response = await fetch("/api/v1/export", { headers: authHeaders() });
+  if (!response.ok) return;
+  const blob = new Blob([await response.text()], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "groundtruth-export.json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function deleteDocument(doc) {
+  const response = await fetch(
+    "/api/v1/documents/" + encodeURIComponent(doc.document_id),
+    { method: "DELETE", headers: authHeaders() }
+  );
+  if (response.ok) {
+    selectedDocuments.delete(doc.document_id);
+    refreshDocuments();
+  }
+}
+
 /* Bounded retries for the documents-list fetch (GT-44): a free-tier
  * instance can drop a single request while waking, and a one-shot
  * failure used to leave the panel showing "No documents stored yet"
@@ -404,7 +482,7 @@ async function refreshDocuments() {
   let lastError = null;
   for (let attempt = 1; attempt <= DOCUMENTS_FETCH_ATTEMPTS; attempt++) {
     try {
-      const response = await fetch("/api/v1/documents");
+      const response = await fetch("/api/v1/documents", { headers: authHeaders() });
       if (!response.ok) throw new Error(await readErrorDetail(response));
       renderDocuments(await response.json());
       return;
@@ -488,7 +566,8 @@ async function pollIngestion(documentId, uploadBody) {
     inFlight = true;
     try {
       const response = await fetch(
-        "/api/v1/documents/" + encodeURIComponent(documentId) + "/ingestion"
+        "/api/v1/documents/" + encodeURIComponent(documentId) + "/ingestion",
+        { headers: authHeaders() }
       );
       if (!response.ok) throw new Error(await readErrorDetail(response));
       const job = await response.json();
@@ -582,7 +661,7 @@ async function retryDocument(doc, button) {
   try {
     const response = await fetch(
       "/api/v1/documents/" + encodeURIComponent(doc.document_id) + "/ingestion/retry",
-      { method: "POST" }
+      { method: "POST", headers: authHeaders() }
     );
     if (!response.ok) throw new Error(await readErrorDetail(response));
     const job = await response.json();
@@ -616,7 +695,7 @@ async function handleUpload(event) {
   button.disabled = true;
   setUploadActivity("", "Uploading…", "Uploading and processing…", 0);
   try {
-    const response = await fetch("/api/v1/documents", { method: "POST", body: formData });
+    const response = await fetch("/api/v1/documents", { method: "POST", body: formData, headers: authHeaders() });
     if (!response.ok) {
       const rejection = await readUploadRejection(response);
       const error = new Error(rejection.reason);
@@ -1037,7 +1116,7 @@ async function handleAsk(event) {
     }
     const response = await fetch("/api/v1/query", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(queryBody),
     });
     if (!response.ok) {
@@ -1275,6 +1354,8 @@ document.addEventListener("DOMContentLoaded", () => {
       $("ask-form").requestSubmit();
     }
   });
+  $("export-button").addEventListener("click", exportWorkspace);
   refreshStatus();
+  refreshWorkspace();
   refreshDocuments();
 });

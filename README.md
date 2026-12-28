@@ -177,6 +177,19 @@ document text, titles, document/chunk ids, scores, or secrets
 (allowlist fields, redaction-tested in
 `tests/test_gt92_evaluation_observability.py`).
 
+## Accounts, workspaces, privacy (issue #94)
+
+The public demo corpus stays public and read-only once sign-in is
+configured; each signed-in user gets a private workspace whose
+documents only they can list, search, retry, delete, or export —
+enforced by workspace filtering in SQL on every path, with
+cross-owner access indistinguishable from not-found. Sign-in is
+OIDC/JWKS bearer verification behind `GT_OIDC_ISSUER` /
+`GT_OIDC_AUDIENCE` env config (free providers; no secrets in repo).
+Unconfigured deployments are demo-only with no login shown. Full
+model, retention statement, and the one owner provider step:
+[docs/PRIVACY_AND_RETENTION.md](docs/PRIVACY_AND_RETENTION.md).
+
 ## Architecture boundary
 
 Retrieval is provider-neutral. The dense retriever depends on an `EmbeddingProvider` contract, so a concrete embedding backend can be introduced and benchmarked without changing the retrieval API. This keeps the core domain independent of a single vendor or runtime.

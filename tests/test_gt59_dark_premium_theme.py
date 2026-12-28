@@ -89,10 +89,11 @@ def test_activity_and_status_states_read_on_dark():
 
 
 def test_structure_and_mobile_order_unchanged():
-    """The theme pass restructures nothing: same grid areas, same
-    single-column mobile order as #58."""
+    """#59 restructured nothing; #90 later added the inspector zone.
+    The dark tokens above are unchanged, the grid is now three-zone,
+    and the single-column mobile order is still #58's."""
     css = _css()
-    assert '"upload conversation"' in css
-    assert '"library conversation"' in css
+    assert '"upload conversation inspector"' in css
+    assert '"library conversation inspector"' in css
     assert "@media (max-width: 820px)" in css
     assert '"upload"\n      "conversation"\n      "library"' in css

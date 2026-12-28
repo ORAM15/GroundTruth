@@ -79,14 +79,40 @@ async function readUploadRejection(response) {
 async function refreshStatus() {
   const dot = $("status-dot");
   const text = $("status-text");
+  const banner = $("error-banner");
   try {
     const response = await fetch("/ready");
     if (response.ok) {
       dot.className = "status-dot status-ready";
       text.textContent = "Ready — evidence library available";
-    } else {
-      dot.className = "status-dot status-down";
+      /* Recovery clears any earlier store-unavailable banner: the
+       * page must never claim the store is down under a working
+       * answer (#90 review). */
+      banner.hidden = true;
+      banner.textContent = "";
+      return;
+    }
+    let detail = "";
+    try {
+      const body = await response.json();
+      if (body && typeof body.detail === "string") detail = body.detail;
+    } catch (err) { /* detail stays empty */ }
+    dot.className = "status-dot status-down";
+    if (detail.toLowerCase().includes("not configured")) {
       text.textContent = "Not configured — the document store is not set up yet";
+      banner.hidden = true;
+      banner.textContent = "";
+    } else if (response.status === 503) {
+      /* Store exists but temporarily unreachable (e.g. free-tier
+       * allowance exhausted): documents are not gone. */
+      text.textContent = "Document store temporarily unavailable — please try again later";
+      banner.textContent =
+        "The document store is temporarily unavailable, so the library " +
+        "and questions cannot load right now. Your documents are not " +
+        "deleted — please try again later.";
+      banner.hidden = false;
+    } else {
+      text.textContent = "Service error — please try again later";
     }
   } catch (err) {
     dot.className = "status-dot status-down";
@@ -583,23 +609,186 @@ async function handleUpload(event) {
 /* ---------------- conversation ---------------- */
 
 let turnCounter = 0;
+let askInFlight = false;
 
 function evidenceCardId(turnId, chunkId) {
   return "evidence-card-" + turnId + "-" + chunkId;
 }
 
-function scrollToEvidence(turnId, chunkId) {
-  const card = document.getElementById(evidenceCardId(turnId, chunkId));
-  if (!card) return;
-  card.scrollIntoView({ behavior: "smooth", block: "center" });
-  card.classList.add("highlight");
-  window.setTimeout(() => card.classList.remove("highlight"), 2000);
+/* Issue #90 evidence inspector: a citation click opens the exact
+ * document, page and passage in the right zone (drawer/bottom sheet
+ * on narrow screens) with the verified quote highlighted. Every
+ * string renders via textContent/createTextNode and the highlight is
+ * a <mark> element built in code — document text never becomes
+ * markup, so a hostile passage cannot inject HTML here either. */
+let inspectorReturnFocus = null;
+
+/* gt90-pure:start -- quote/span logic, unit-tested via node */
+/* All verified quotes for one chunk in an answer, in order. A chunk
+ * cited twice with different quotes must not show the first quote
+ * for both claims (#90 review blocker). */
+function extractQuotes(answerText, chunkId) {
+  if (!answerText) return [];
+  const escaped = chunkId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    "(?:\"([^\"]+)\"|\u201c([^\u201d]+)\u201d)\\s*\\[" + escaped + "\\]",
+    "g"
+  );
+  const quotes = [];
+  let match;
+  while ((match = pattern.exec(answerText)) !== null) {
+    quotes.push(match[1] || match[2]);
+  }
+  return quotes;
 }
 
-function makeChip(turnId, item, label) {
+/* The quote immediately before one specific citation marker, so an
+ * inline chip shows its own claim's quote. */
+function quoteBeforeMarker(textBeforeMarker) {
+  const match = /(?:"([^"]+)"|\u201c([^\u201d]+)\u201d)\s*$/.exec(textBeforeMarker);
+  return match ? match[1] || match[2] : null;
+}
+
+/* Exact raw span of a verified quote inside its passage, or null.
+ * The server verifies quotes after whitespace normalisation, so the
+ * raw passage may reflow; build a normalised->raw index map and map
+ * the match back. Never approximate: a wrong highlight labelled
+ * "verified" is worse than none (#90 review blocker). */
+function findQuoteSpan(passage, quote) {
+  if (!passage || !quote) return null;
+  const exact = passage.indexOf(quote);
+  if (exact >= 0) return [exact, exact + quote.length];
+  const normChars = [];
+  const rawIndex = [];
+  let pendingSpaceRaw = -1;
+  for (let i = 0; i < passage.length; i++) {
+    const ch = passage[i];
+    if (/\s/.test(ch)) {
+      if (normChars.length > 0 && pendingSpaceRaw < 0) pendingSpaceRaw = i;
+    } else {
+      if (pendingSpaceRaw >= 0) {
+        normChars.push(" ");
+        rawIndex.push(pendingSpaceRaw);
+        pendingSpaceRaw = -1;
+      }
+      normChars.push(ch);
+      rawIndex.push(i);
+    }
+  }
+  const normalised = normChars.join("");
+  const needle = quote.replace(/\s+/g, " ").trim().replace(/^…/, "");
+  if (!needle) return null;
+  const at = normalised.indexOf(needle);
+  if (at < 0) return null;
+  const start = rawIndex[at];
+  const end = rawIndex[at + needle.length - 1] + 1;
+  return [start, end];
+}
+/* gt90-pure:end */
+
+function renderPassageWithHighlight(container, passage, quote) {
+  clearChildren(container);
+  const text = passage || "";
+  const span = findQuoteSpan(text, quote);
+  if (!span) {
+    container.appendChild(document.createTextNode(text));
+    return false;
+  }
+  if (span[0] > 0) container.appendChild(document.createTextNode(text.slice(0, span[0])));
+  container.appendChild(
+    makeEl("mark", "inspector-highlight", text.slice(span[0], span[1]))
+  );
+  if (span[1] < text.length) {
+    container.appendChild(document.createTextNode(text.slice(span[1])));
+  }
+  return true;
+}
+
+function openInspector(item, quotes, trigger) {
+  const panel = $("inspector");
+  const body = $("inspector-body");
+  inspectorReturnFocus = trigger || document.activeElement;
+  clearChildren(body);
+  const title = item.title || item.filename || "Untitled document";
+  body.appendChild(makeEl("h3", "inspector-title", title));
+  const metaBits = [];
+  if (item.filename && item.filename !== title) metaBits.push(item.filename);
+  if (item.page_start != null) {
+    metaBits.push(
+      "Page " + item.page_start +
+      (item.page_end && item.page_end !== item.page_start ? "–" + item.page_end : "")
+    );
+  }
+  if (metaBits.length > 0) body.appendChild(makeEl("p", "inspector-meta", metaBits.join(" · ")));
+  const quoteList = quotes || [];
+  if (quoteList.length > 0) {
+    body.appendChild(makeEl(
+      "p", "inspector-label",
+      quoteList.length === 1 ? "Verified quote" : "Verified quotes from this passage"
+    ));
+    quoteList.forEach((quote) =>
+      body.appendChild(makeEl("blockquote", "inspector-quote", quote))
+    );
+  }
+  body.appendChild(makeEl(
+    "p", "inspector-label",
+    quoteList.length > 0 ? "Passage it came from" : "Passage"
+  ));
+  const passage = makeEl("p", "inspector-passage");
+  const highlighted = quoteList.length > 0 &&
+    renderPassageWithHighlight(passage, item.passage || item.snippet || "", quoteList[0]);
+  if (!highlighted) {
+    clearChildren(passage);
+    passage.appendChild(document.createTextNode(item.passage || item.snippet || ""));
+  }
+  body.appendChild(passage);
+  if (quoteList.length > 0 && !highlighted) {
+    body.appendChild(makeEl(
+      "p", "inspector-note",
+      "The quote was verified against this passage; its exact span " +
+      "could not be marked because the wording reflows across lines."
+    ));
+  }
+  panel.classList.add("inspector-open");
+  $("inspector-backdrop").hidden = false;
+  $("inspector-heading").focus({ preventScroll: true });
+}
+
+function closeInspector() {
+  $("inspector").classList.remove("inspector-open");
+  $("inspector-backdrop").hidden = true;
+  if (inspectorReturnFocus && inspectorReturnFocus.isConnected) {
+    inspectorReturnFocus.focus({ preventScroll: true });
+  }
+  inspectorReturnFocus = null;
+}
+
+function resetInspector() {
+  const body = $("inspector-body");
+  clearChildren(body);
+  body.appendChild(makeEl(
+    "p", "inspector-empty",
+    "Click a citation chip on an answer to check it here: the exact " +
+    "document, page and quoted passage, highlighted."
+  ));
+  $("inspector").classList.remove("inspector-open");
+  $("inspector-backdrop").hidden = true;
+  inspectorReturnFocus = null;
+}
+
+/* Chips merge the citation with its evidence item: passage text is
+ * sent once, on evidence, not duplicated per citation (#88/#90). */
+function makeChip(turnId, item, label, quotes, evidenceByChunkId) {
   const chip = makeEl("button", "chip", label);
   chip.type = "button";
-  chip.addEventListener("click", () => scrollToEvidence(turnId, item.chunk_id));
+  chip.setAttribute("aria-label", "Inspect evidence " + label);
+  chip.addEventListener("click", () => {
+    const evidenceItem = evidenceByChunkId && evidenceByChunkId.get(item.chunk_id);
+    const merged = evidenceItem && evidenceItem.passage
+      ? Object.assign({}, item, { passage: evidenceItem.passage })
+      : item;
+    openInspector(merged, quotes || [], chip);
+  });
   return chip;
 }
 
@@ -611,7 +800,7 @@ function chipLabel(item, index) {
   return "[" + (index + 1) + "] " + name + (pages ? ", " + pages : "");
 }
 
-function renderAnswerWithCitations(container, turnId, answerText, citationsByChunkId, evidenceIndexByChunkId) {
+function renderAnswerWithCitations(container, turnId, answerText, citationsByChunkId, evidenceIndexByChunkId, evidenceByChunkId) {
   clearChildren(container);
   const pattern = /\[([^\[\]]+)\]/g;
   let lastIndex = 0;
@@ -624,7 +813,12 @@ function renderAnswerWithCitations(container, turnId, answerText, citationsByChu
     }
     const item = citationsByChunkId.get(chunkId);
     const index = evidenceIndexByChunkId.get(chunkId) || 0;
-    container.appendChild(makeChip(turnId, item, chipLabel(item, index)));
+    const ownQuote = quoteBeforeMarker(answerText.slice(0, match.index));
+    container.appendChild(makeChip(
+      turnId, item, chipLabel(item, index),
+      ownQuote ? [ownQuote] : extractQuotes(answerText, chunkId),
+      evidenceByChunkId
+    ));
     lastIndex = match.index + match[0].length;
   }
   if (lastIndex < answerText.length) {
@@ -664,7 +858,7 @@ function renderScopeHeader(payload) {
  * unverified sections are labelled by their server-written text and
  * a muted style, so a document with no coverage reads as exactly
  * that, not as a gap in the layout. */
-function renderBroadSections(payload, turnId, byChunkId, evidenceIndex) {
+function renderBroadSections(payload, turnId, byChunkId, evidenceIndex, evidenceByChunkId) {
   const broad = payload.broad;
   if (!broad || !broad.sections || broad.sections.length === 0) return null;
   const wrap = makeEl("div", "broad-sections");
@@ -672,7 +866,7 @@ function renderBroadSections(payload, turnId, byChunkId, evidenceIndex) {
     const block = makeEl("section", "broad-section broad-section-" + section.status);
     block.appendChild(makeEl("h4", "broad-section-heading", section.sub_question));
     const text = makeEl("p", "broad-section-text");
-    renderAnswerWithCitations(text, turnId, section.text, byChunkId, evidenceIndex);
+    renderAnswerWithCitations(text, turnId, section.text, byChunkId, evidenceIndex, evidenceByChunkId);
     block.appendChild(text);
     wrap.appendChild(block);
   });
@@ -711,6 +905,15 @@ function renderEvidenceInto(section, turnId, evidence) {
     metaBits.push(item.method);
     card.appendChild(makeEl("p", "card-meta", metaBits.join(" · ")));
     card.appendChild(makeEl("p", "snippet", item.snippet));
+    const inspect = makeEl("button", "text-button evidence-inspect", "Inspect passage");
+    inspect.type = "button";
+    inspect.setAttribute(
+      "aria-label",
+      "Inspect passage from " + title +
+        (item.page_start != null ? ", page " + item.page_start : "")
+    );
+    inspect.addEventListener("click", () => openInspector(item, [], inspect));
+    card.appendChild(inspect);
     section.appendChild(card);
   });
 }
@@ -741,9 +944,17 @@ async function handleAsk(event) {
     state.textContent = "Type a question first.";
     return;
   }
+  if (askInFlight) {
+    state.textContent = "A question is already searching — wait for it to finish.";
+    return;
+  }
+  askInFlight = true;
+  /* Previous turn's evidence must not sit beside a new answer. */
+  resetInspector();
   const { turnId, body } = appendTurn(question);
   input.value = "";
   button.disabled = true;
+  state.textContent = "Searching the stored evidence…";
   try {
     /* Issues #65/#70: a ticked selection travels with the question
      * as document_ids; an empty selection sends no scope at all,
@@ -790,17 +1001,23 @@ async function handleAsk(event) {
       /* Issue #71: broad answers render their labelled sections;
        * the flat answer text (same content, for copy-paste) is not
        * also shown, or the sections would appear twice. */
-      const broadSections = renderBroadSections(payload, turnId, byChunkId, evidenceIndex);
+      const evidenceByChunkId = new Map(evidence.map((item) => [item.chunk_id, item]));
+      const broadSections = renderBroadSections(payload, turnId, byChunkId, evidenceIndex, evidenceByChunkId);
       if (broadSections) {
         answerBox.appendChild(broadSections);
       } else {
         const answerText = makeEl("p");
-        renderAnswerWithCitations(answerText, turnId, payload.answer, byChunkId, evidenceIndex);
+        renderAnswerWithCitations(answerText, turnId, payload.answer, byChunkId, evidenceIndex, evidenceByChunkId);
         answerBox.appendChild(answerText);
       }
       const chips = makeEl("div", "citation-chips");
       citations.forEach((item) =>
-        chips.appendChild(makeChip(turnId, item, chipLabel(item, evidenceIndex.get(item.chunk_id) || 0)))
+        chips.appendChild(makeChip(
+          turnId, item,
+          chipLabel(item, evidenceIndex.get(item.chunk_id) || 0),
+          extractQuotes(payload.answer, item.chunk_id),
+          evidenceByChunkId
+        ))
       );
       answerBox.appendChild(chips);
       body.appendChild(answerBox);
@@ -854,7 +1071,7 @@ async function handleAsk(event) {
        * coverage note, so "nothing covers this topic" is shown per
        * document instead of as one bare refusal. */
       const broadDecline = renderBroadSections(
-        payload, turnId, new Map(), new Map()
+        payload, turnId, new Map(), new Map(), new Map()
       );
       if (broadDecline) decline.appendChild(broadDecline);
       /* Issue #69 structured decline: what was searched, the closest
@@ -931,7 +1148,10 @@ async function handleAsk(event) {
      * the same error. */
     if (err.status === 404 || err.status === 422) refreshDocuments();
   } finally {
+    askInFlight = false;
     button.disabled = false;
+    state.textContent = "";
+    refreshStatus();
   }
 }
 
@@ -944,6 +1164,15 @@ document.addEventListener("DOMContentLoaded", () => {
   $("clear-conversation").addEventListener("click", () => {
     clearChildren($("conversation-thread"));
     $("conversation-empty").hidden = false;
+    resetInspector();
+  });
+  $("inspector-close").addEventListener("click", closeInspector);
+  $("inspector-backdrop").addEventListener("click", closeInspector);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $("inspector").classList.contains("inspector-open")) {
+      if (window.matchMedia("(max-width: 1180px)").matches) closeInspector();
+      else resetInspector();
+    }
   });
   $("clear-scope").addEventListener("click", clearScope);
   /* Issue #70: the all-documents toggle is the one control that

@@ -194,6 +194,11 @@ class EvidenceItem(BaseModel):
     dense_rank: int | None = None
     method: str
     snippet: str
+    # Issue #90: full passage text for the evidence inspector, so a
+    # citation click can show the exact chunk with the verified quote
+    # highlighted. Bounded by chunking (<=1800 chars) and only ever
+    # sent for final hits/citations, never the corpus (#88 bounds).
+    passage: str = ""
 
 
 class GuidanceInfo(BaseModel):
@@ -1383,6 +1388,7 @@ def _evidence_items(hits) -> list[EvidenceItem]:
             dense_rank=hit.result.dense_rank,
             method=hit.result.method,
             snippet=hit.result.chunk.text[:SNIPPET_CHARS],
+            passage=hit.result.chunk.text[:1800],
         )
         for hit in hits
     ]
@@ -1673,7 +1679,8 @@ def _broad_query_response(
         not_found_labels.extend(labels)
         evidence_by_id = {item.chunk_id: item for item in _evidence_items(hits)}
         section.citations = [
-            evidence_by_id[chunk_id] for chunk_id in verification.cited_ids
+            evidence_by_id[chunk_id].model_copy(update={"passage": ""})
+            for chunk_id in verification.cited_ids
         ]
         for hit in hits:
             if hit.result.chunk.chunk_id not in seen_chunk_ids:
@@ -2142,7 +2149,10 @@ def query(
             excluded_titles=excluded_titles,
         )
     by_chunk_id = {item.chunk_id: item for item in evidence}
-    citations = [by_chunk_id[chunk_id] for chunk_id in verification.cited_ids]
+    citations = [
+        by_chunk_id[chunk_id].model_copy(update={"passage": ""})
+        for chunk_id in verification.cited_ids
+    ]
     # Issue #67: the coverage strip travels with the answer — per
     # document chunk counts over the returned evidence set.
     coverage = _coverage_items(hits)

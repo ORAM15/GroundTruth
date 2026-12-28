@@ -41,7 +41,7 @@ from groundtruth.evidence.db import (
 )
 
 
-def incomplete_document_ids(session) -> set[str]:
+def incomplete_document_ids(session, document_ids=None) -> set[str]:
     """Document ids whose ingestion has not completed (GT-11).
 
     A document is incomplete when it has a job row in ``processing`` or
@@ -54,22 +54,23 @@ def incomplete_document_ids(session) -> set[str]:
     """
     # Anything that is not a succeeded job is incomplete — including
     # unknown/future statuses, which must never read as stored (#80).
-    incomplete = {
-        row_id
-        for (row_id,) in session.query(IngestionJobRow.document_id)
-        .filter(IngestionJobRow.status != "succeeded")
-        .all()
-    }
+    jobs_query = session.query(IngestionJobRow.document_id).filter(
+        IngestionJobRow.status != "succeeded"
+    )
+    if document_ids is not None:
+        jobs_query = jobs_query.filter(
+            IngestionJobRow.document_id.in_(sorted(document_ids))
+        )
+    incomplete = {row_id for (row_id,) in jobs_query.all()}
     # A succeeded/no-job document whose embeddings are missing is
     # also incomplete (#82): staged chunks without vectors must never
     # enter retrieval via the lexical half and masquerade as stored.
-    chunk_counts = dict(
+    chunk_counts_query = (
         session.query(DocumentVersionRow.document_id, func.count(ChunkRow.id))
         .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
         .group_by(DocumentVersionRow.document_id)
-        .all()
     )
-    embedded_counts = dict(
+    embedded_counts_query = (
         session.query(
             DocumentVersionRow.document_id,
             func.count(func.distinct(ChunkEmbeddingRow.chunk_id)),
@@ -77,8 +78,13 @@ def incomplete_document_ids(session) -> set[str]:
         .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
         .join(ChunkEmbeddingRow, ChunkEmbeddingRow.chunk_id == ChunkRow.id)
         .group_by(DocumentVersionRow.document_id)
-        .all()
     )
+    if document_ids is not None:
+        scoped = DocumentVersionRow.document_id.in_(sorted(document_ids))
+        chunk_counts_query = chunk_counts_query.filter(scoped)
+        embedded_counts_query = embedded_counts_query.filter(scoped)
+    chunk_counts = dict(chunk_counts_query.all())
+    embedded_counts = dict(embedded_counts_query.all())
     for document_id, chunks in chunk_counts.items():
         if chunks > 0 and embedded_counts.get(document_id, 0) < chunks:
             incomplete.add(document_id)
@@ -217,9 +223,21 @@ def list_documents(session_factory) -> list[DocumentSummary]:
             .group_by(DocumentVersionRow.document_id)
             .all()
         )
+        # Column-limited (issue #88): the list needs job state, not
+        # every bookkeeping column of every job row.
         jobs = {
             row.document_id: row
-            for row in session.query(IngestionJobRow).all()
+            for row in session.query(
+                IngestionJobRow.document_id,
+                IngestionJobRow.version_id,
+                IngestionJobRow.filename,
+                IngestionJobRow.status,
+                IngestionJobRow.chunks_done,
+                IngestionJobRow.chunks_total,
+                IngestionJobRow.error,
+                IngestionJobRow.retry_count,
+                IngestionJobRow.created_at,
+            ).all()
         }
         staged_by_version = dict(
             session.query(ChunkRow.document_version_id, func.count(ChunkRow.id))
@@ -239,7 +257,12 @@ def list_documents(session_factory) -> list[DocumentSummary]:
         summaries: list[DocumentSummary] = []
         seen: set[str] = set()
         rows = (
-            session.query(DocumentRow)
+            session.query(
+                DocumentRow.id,
+                DocumentRow.title,
+                DocumentRow.metadata_json,
+                DocumentRow.created_at,
+            )
             .order_by(DocumentRow.created_at.desc(), DocumentRow.id)
             .all()
         )

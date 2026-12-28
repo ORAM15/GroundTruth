@@ -204,9 +204,12 @@ Free-tier caveats:
 
 - **Render free services spin down after ~15 minutes idle.** The next request
   wakes the service but can take ~a minute; this is expected, not an outage.
-- **Neon free tier** is sized for development/demo workloads (storage and
-  compute limits apply) and scales to zero when idle, adding a short cold
-  start to the first query after a pause.
+- **Neon free tier** is sized for development/demo workloads (storage,
+  compute and 5 GB/month public network transfer limits apply) and scales
+  to zero when idle, adding a short cold start to the first query after a
+  pause. Retrieval ranks inside Postgres with bounded fetches so a query
+  moves kilobytes, not the corpus — see
+  `docs/evaluation/TRANSFER_AUDIT_88.md` for the audit and budget.
 - **Gemini free tier** has per-minute/daily request quotas; heavy evaluation
   runs may need to be spread out.
 

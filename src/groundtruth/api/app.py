@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import time
@@ -24,6 +25,17 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from groundtruth.api.auth import (
+    ANONYMOUS,
+    PUBLIC_WORKSPACE_ID,
+    AuthError,
+    AuthUnavailable,
+    Principal,
+    auth_misconfigured,
+    check_query_rate,
+    check_write_rate,
+    configured_verifier,
+)
 from groundtruth.api.observability import (
     CountingEmbeddingProvider,
     CountingGenerationProvider,
@@ -157,6 +169,16 @@ class _UploadSizeLimitMiddleware:
 
 app.add_middleware(_UploadSizeLimitMiddleware)
 
+
+@app.middleware("http")
+async def _no_store_api(request: Request, call_next):
+    """API responses may carry private workspace data: never let a
+    shared cache store them (issue #94)."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 logger = logging.getLogger(__name__)
 
 # Documented size policy (issue #80, README "Ingestion states and
@@ -185,6 +207,10 @@ class QueryRequest(BaseModel):
     document_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = (
         Field(default=None, min_length=1, max_length=100)
     )
+    # Issue #94: optional workspace narrowing ("public-demo" or the
+    # caller's own private workspace). Anything else is not-found,
+    # never a widening.
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class EvidenceItem(BaseModel):
@@ -339,6 +365,7 @@ class DocumentListItem(BaseModel):
     # Issue #82: failed but resumable via Retry without re-upload.
     retryable: bool = False
     chunks_done: int | None = None
+    workspace_id: str = PUBLIC_WORKSPACE_ID
 
 
 class IngestionJobResponse(BaseModel):
@@ -500,6 +527,43 @@ def ready(
     return {"status": "ready"}
 
 
+def get_identity_verifier():
+    """Configured OIDC verifier or None (demo-only mode). Tests
+    override with a local double; production reads env config."""
+    return configured_verifier()
+
+
+def get_principal(
+    request: Request,
+    verifier: Annotated[Any, Depends(get_identity_verifier)],
+) -> Principal:
+    """Resolve the caller. No token = anonymous demo access. A
+    presented token that cannot verify is a 401, never a silent
+    downgrade to anonymous (different data visibility)."""
+    header = request.headers.get("authorization", "")
+    if not header:
+        return ANONYMOUS
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(status_code=401, detail="Invalid sign-in token.")
+    if verifier is None:
+        if auth_misconfigured():
+            raise HTTPException(
+                status_code=503,
+                detail="Sign-in is misconfigured on this deployment.",
+            )
+        raise HTTPException(
+            status_code=401, detail="Sign-in is not configured on this deployment."
+        )
+    try:
+        return verifier.verify(token.strip())
+    except AuthUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+PrincipalDep = Annotated[Principal, Depends(get_principal)]
 SessionFactoryDep = Annotated[Any, Depends(get_session_factory)]
 EmbeddingProviderDep = Annotated[EmbeddingProvider | None, Depends(get_embedding_provider)]
 GenerationProviderDep = Annotated[GenerationProvider | None, Depends(get_generation_provider)]
@@ -507,8 +571,85 @@ GenerationProviderDep = Annotated[GenerationProvider | None, Depends(get_generat
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+def _readable_workspaces(
+    principal: Principal, requested: str | None = None
+) -> tuple[str, ...]:
+    """Readable workspaces, optionally narrowed to one requested
+    workspace. Requesting a workspace the caller cannot read is
+    not-found — same shape as a workspace that does not exist."""
+    readable = principal.readable_workspace_ids
+    if requested is None:
+        return readable
+    if requested not in readable:
+        raise HTTPException(status_code=404, detail="Unknown workspace.")
+    return (requested,)
+
+
+def _write_workspace(principal: Principal, verifier) -> str:
+    """Where an upload lands. Signed-in: own private workspace.
+    Anonymous: public demo only while sign-in is unconfigured
+    (legacy demo); once configured, demo is read-only."""
+    if principal.authenticated:
+        assert principal.workspace_id is not None
+        return principal.workspace_id
+    if verifier is not None or auth_misconfigured():
+        # Misconfigured auth fails closed: demo read-only, never
+        # silently world-writable (review B2).
+        raise HTTPException(
+            status_code=401,
+            detail="Sign in to upload documents to your private workspace.",
+        )
+    return PUBLIC_WORKSPACE_ID
+
+
+def _enforce_write_rate(request: Request, principal: Principal) -> None:
+    key = principal.workspace_id or (
+        request.client.host if request.client else "unknown"
+    )
+    if not check_write_rate(key):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many write requests — please wait a minute and try again.",
+        )
+
+
+@app.get("/api/v1/workspaces")
+def workspaces(
+    principal: PrincipalDep,
+    verifier: Annotated[Any, Depends(get_identity_verifier)],
+) -> dict[str, Any]:
+    """Workspace/auth state for the UI. Honest affordances only:
+    ``auth_configured`` tells the UI whether sign-in exists at all;
+    no fake login is offered when it does not."""
+    items = [
+        {
+            "workspace_id": PUBLIC_WORKSPACE_ID,
+            "label": "Public demo",
+            "kind": "public",
+            "writable": verifier is None and not auth_misconfigured(),
+        }
+    ]
+    if principal.authenticated:
+        items.append(
+            {
+                "workspace_id": principal.workspace_id,
+                "label": "Private workspace",
+                "kind": "private",
+                "writable": True,
+            }
+        )
+    return {
+        "auth_configured": verifier is not None or auth_misconfigured(),
+        "auth_misconfigured": auth_misconfigured(),
+        "authenticated": principal.authenticated,
+        "workspaces": items,
+    }
+
+
 @app.get("/api/v1/documents", response_model=list[DocumentListItem])
-def list_documents(session_factory: SessionFactoryDep) -> list[DocumentListItem]:
+def list_documents(
+    session_factory: SessionFactoryDep, principal: PrincipalDep
+) -> list[DocumentListItem]:
     if session_factory is None:
         raise HTTPException(
             status_code=503,
@@ -529,8 +670,11 @@ def list_documents(session_factory: SessionFactoryDep) -> list[DocumentListItem]
             chunks_total=summary.chunks_total,
             retryable=summary.retryable,
             chunks_done=summary.chunks_done,
+            workspace_id=summary.workspace_id,
         )
-        for summary in store.list_documents(session_factory)
+        for summary in store.list_documents(
+            session_factory, principal.readable_workspace_ids
+        )
     ]
 
 
@@ -569,8 +713,30 @@ async def ingest_document(
     background_tasks: BackgroundTasks,
     session_factory: SessionFactoryDep,
     embedding_provider: EmbeddingProviderDep,
+    principal: PrincipalDep,
+    request: Request,
+    verifier: Annotated[Any, Depends(get_identity_verifier)],
 ):
     # String(500) columns: a huge filename must not 500 on Postgres.
+    # Issue #94: resolve destination workspace first — a
+    # read-only-demo refusal must not depend on file contents.
+    workspace_id = _write_workspace(principal, verifier)
+    _enforce_write_rate(request, principal)
+    if workspace_id != PUBLIC_WORKSPACE_ID and session_factory is not None:
+        try:
+            doc_cap = max(
+                1, int(os.getenv("GT_PRIVATE_WORKSPACE_MAX_DOCUMENTS", "200"))
+            )
+        except ValueError:
+            doc_cap = 200
+        if store.workspace_document_count(session_factory, workspace_id) >= doc_cap:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Your private workspace has reached its document "
+                    "limit — delete a document to add another."
+                ),
+            )
     filename = (file.filename or "document.pdf")[:500]
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     if content_type not in {
@@ -655,7 +821,7 @@ async def ingest_document(
     except Exception:
         # Parser internals stay in the server log; the uploader gets
         # a plain-words state, not a pypdf exception string (#80).
-        logger.exception("Could not parse uploaded PDF %r", filename)
+        logger.exception("Could not parse uploaded PDF")
         return _upload_rejection(
             422,
             "malformed_pdf",
@@ -667,7 +833,16 @@ async def ingest_document(
     # Ids are content-addressed (hash of the extracted text) so
     # re-uploading the same document — even re-exported to different
     # bytes — is a deterministic duplicate, never a second copy.
-    document_id = parsed.content_hash[:32]
+    # Private ids are namespaced by workspace: same content in the
+    # demo or another workspace gets a different id, so duplicate
+    # detection/job lookup can never reveal or collide with another
+    # workspace's copy (issue #94). Public ids keep legacy form.
+    if workspace_id == PUBLIC_WORKSPACE_ID:
+        document_id = parsed.content_hash[:32]
+    else:
+        document_id = hashlib.sha256(
+            f"{workspace_id}\x00{parsed.content_hash}".encode()
+        ).hexdigest()[:32]
     version_id = f"{document_id}:v1"
     version = StructureAwareChunker().chunk(parsed, version_id)
     if len(version.chunks) > MAX_CHUNKS:
@@ -729,6 +904,7 @@ async def ingest_document(
             "pages_with_text": parsed.text_page_count,
         },
         versions=(version,),
+        workspace_id=workspace_id,
     )
     # A job row, when one exists, is the authority on this content's
     # state — it is checked BEFORE the version rows, because a
@@ -736,6 +912,8 @@ async def ingest_document(
     # (slice 0) and must not be reported as a stored duplicate.
     jobs.reap_stale_processing_jobs(session_factory)
     job = jobs.get_ingestion_job(session_factory, document_id)
+    if job is not None and job.workspace_id != workspace_id:
+        raise HTTPException(status_code=404, detail="Unknown document.")
     attempt_token: str | None = None
     if job is not None and job.status == "processing":
         return _processing_upload_response(
@@ -773,7 +951,9 @@ async def ingest_document(
             )
         attempt_token = claimed_job.attempt_token
     if not reset_job:
-        already = store.find_stored_version(session_factory, parsed.content_hash)
+        already = store.find_stored_version(
+            session_factory, parsed.content_hash, workspace_id
+        )
         if already is not None and (
             already.chunk_count != len(version.chunks)
             or store.embedded_chunk_count(session_factory, already.version_id)
@@ -792,6 +972,7 @@ async def ingest_document(
                     version_id=version_id,
                     filename=filename,
                     chunks_total=len(version.chunks),
+                    workspace_id=workspace_id,
                 )
                 if created:
                     attempt_token = created_job.attempt_token
@@ -800,6 +981,7 @@ async def ingest_document(
                 claimed_job, outcome = jobs.claim_reupload(
                     session_factory,
                     document_id,
+                    workspace_id=workspace_id,
                     filename=filename,
                     chunks_total=len(version.chunks),
                     chunks_done=store.embedded_chunk_count(
@@ -833,6 +1015,7 @@ async def ingest_document(
                 "pages_with_text": parsed.text_page_count,
                 "chunks": already.chunk_count,
                 "duplicate": True,
+                "workspace_id": workspace_id,
             }
     # Small documents (one slice) stay synchronous, exactly as before:
     # same endpoint behaviour, same 200 payload. Large documents go
@@ -876,6 +1059,7 @@ async def ingest_document(
                 "pages_with_text": parsed.text_page_count,
                 "chunks": len(version.chunks),
                 "duplicate": False,
+                "workspace_id": workspace_id,
             }
         try:
             stored = store.persist_document_sliced(
@@ -896,7 +1080,7 @@ async def ingest_document(
             # job must be marked failed again, or it would sit in
             # "processing" forever with no worker behind it and every
             # retry would be refused as already-processing.
-            logger.exception("Embedding failed during upload of %r", filename)
+            logger.exception("Embedding failed during upload of")
             if reset_job:
                 jobs.update_ingestion_job(
                     session_factory,
@@ -963,6 +1147,7 @@ async def ingest_document(
             "pages_with_text": parsed.text_page_count,
             "chunks": stored.chunk_count,
             "duplicate": stored.duplicate,
+            "workspace_id": workspace_id,
         }
     if not reset_job:
         _job, created = jobs.create_ingestion_job(
@@ -971,6 +1156,7 @@ async def ingest_document(
             version_id=version_id,
             filename=filename,
             chunks_total=len(version.chunks),
+            workspace_id=workspace_id,
         )
         if created:
             attempt_token = _job.attempt_token
@@ -993,6 +1179,7 @@ async def ingest_document(
             claimed_job, outcome = jobs.claim_reupload(
                 session_factory,
                 document_id,
+                workspace_id=workspace_id,
                 filename=filename,
                 chunks_total=len(version.chunks),
                 chunks_done=store.embedded_chunk_count(
@@ -1077,7 +1264,9 @@ async def ingest_document(
     "/api/v1/documents/{document_id}/ingestion",
     response_model=IngestionJobResponse,
 )
-def ingestion_status(document_id: str, session_factory: SessionFactoryDep):
+def ingestion_status(
+    document_id: str, session_factory: SessionFactoryDep, principal: PrincipalDep
+):
     """Report a background ingestion job, or 404 when the document has
     no job row (synchronous ingests never create one)."""
     if session_factory is None:
@@ -1087,7 +1276,8 @@ def ingestion_status(document_id: str, session_factory: SessionFactoryDep):
         )
     jobs.reap_stale_processing_jobs(session_factory)
     job = jobs.get_ingestion_job(session_factory, document_id)
-    if job is None:
+    # Cross-owner = not-found, identical shape (issue #94).
+    if job is None or job.workspace_id not in principal.readable_workspace_ids:
         raise HTTPException(
             status_code=404, detail="No ingestion job for this document."
         )
@@ -1104,6 +1294,9 @@ def retry_ingestion(
     background_tasks: BackgroundTasks,
     session_factory: SessionFactoryDep,
     embedding_provider: EmbeddingProviderDep,
+    principal: PrincipalDep,
+    request: Request,
+    verifier: Annotated[Any, Depends(get_identity_verifier)],
 ):
     """Resume a failed/interrupted ingestion job without re-upload (#82).
 
@@ -1124,9 +1317,22 @@ def retry_ingestion(
             status_code=503,
             detail="Embeddings are not configured: GEMINI_API_KEY is not set.",
         )
+    _enforce_write_rate(request, principal)
     jobs.reap_stale_processing_jobs(session_factory)
     job = jobs.get_ingestion_job(session_factory, document_id)
-    if job is None:
+    # Retry is a write: only the owning workspace may trigger it
+    # (public demo only in legacy unconfigured mode). Cross-owner
+    # is not-found, identical shape (issue #94).
+    writable = (
+        principal.workspace_id
+        if principal.authenticated
+        else (
+            PUBLIC_WORKSPACE_ID
+            if verifier is None and not auth_misconfigured()
+            else None
+        )
+    )
+    if job is None or job.workspace_id != writable:
         raise HTTPException(
             status_code=404, detail="No ingestion job for this document."
         )
@@ -1170,7 +1376,9 @@ def retry_ingestion(
                 "please upload the document again to retry."
             ),
         )
-    claimed_job, outcome = jobs.claim_retry(session_factory, document_id)
+    claimed_job, outcome = jobs.claim_retry(
+        session_factory, document_id, workspace_id=writable
+    )
     if outcome == "processing" and claimed_job is not None:
         return _job_response(session_factory, claimed_job)
     if outcome == "cooldown":
@@ -1220,6 +1428,77 @@ def retry_ingestion(
             detail="Retry could not be started — please try again.",
         ) from exc
     return _job_response(session_factory, claimed_job)
+
+
+@app.delete("/api/v1/documents/{document_id}")
+def delete_document(
+    document_id: str,
+    session_factory: SessionFactoryDep,
+    principal: PrincipalDep,
+    request: Request,
+) -> dict[str, Any]:
+    """Delete an owned private document (issue #94).
+
+    Sign-in required; only the owner's private workspace can be
+    deleted from — the public demo corpus is never deletable via
+    the API, and cross-owner ids are not-found."""
+    if not principal.authenticated:
+        raise HTTPException(
+            status_code=401, detail="Sign in to delete your documents."
+        )
+    if session_factory is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Document store is not configured: DATABASE_URL is not set.",
+        )
+    _enforce_write_rate(request, principal)
+    job = jobs.get_ingestion_job(session_factory, document_id)
+    if (
+        job is not None
+        and job.workspace_id == principal.workspace_id
+        and job.status == "processing"
+    ):
+        # Deleting under a live worker would let it resurrect rows.
+        raise HTTPException(
+            status_code=409,
+            detail="This document is still processing — wait for it to finish, then delete it.",
+        )
+    deleted = store.delete_document(
+        session_factory,
+        document_id,
+        workspace_id=principal.workspace_id,
+        include_job=True,
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Unknown document.")
+    return {"status": "deleted", "document_id": document_id}
+
+
+@app.get("/api/v1/export")
+def export_workspace(
+    session_factory: SessionFactoryDep,
+    principal: PrincipalDep,
+    request: Request,
+) -> dict[str, Any]:
+    """Export the caller's own private workspace (issue #94):
+    documents, chunk texts, and lineage. Never the demo corpus,
+    never another user's data — the workspace filter is in SQL."""
+    if not principal.authenticated:
+        raise HTTPException(
+            status_code=401, detail="Sign in to export your documents."
+        )
+    if session_factory is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Document store is not configured: DATABASE_URL is not set.",
+        )
+    _enforce_write_rate(request, principal)
+    return {
+        "workspace_id": principal.workspace_id,
+        "documents": store.export_workspace(
+            session_factory, principal.workspace_id
+        ),
+    }
 
 
 SNIPPET_CHARS = 300
@@ -1446,6 +1725,7 @@ def _broad_query_response(
     scope_ids: list[str],
     run_search,
     generation_provider,
+    workspace_ids: tuple[str, ...] = (PUBLIC_WORKSPACE_ID,),
 ) -> QueryResponse | None:
     """Issue #71: answer a topic-scoped broad question as labelled
     per-document sub-questions, never one flat summary.
@@ -1466,7 +1746,7 @@ def _broad_query_response(
     """
     # Only stored documents can be sectioned; processing/failed rows
     # are named as not searched, never given a section (#80).
-    listed = store.list_documents(session_factory)
+    listed = store.list_documents(session_factory, workspace_ids)
     stored = [doc for doc in listed if doc.status == "stored"]
     excluded_titles: list[str] = []
     if scope_ids:
@@ -1474,7 +1754,9 @@ def _broad_query_response(
         candidates = [by_id[doc_id] for doc_id in scope_ids if doc_id in by_id]
         missing = [doc_id for doc_id in scope_ids if doc_id not in by_id]
         if missing:
-            known_titles = store.document_titles(session_factory, missing)
+            known_titles = store.document_titles(
+                session_factory, missing, workspace_ids
+            )
             excluded_titles = _clean_titles(
                 [known_titles.get(doc_id) or "Untitled document" for doc_id in missing]
             )
@@ -1484,7 +1766,7 @@ def _broad_query_response(
         # still processing: name it as not searched yet, exactly as
         # the scoped path does (issue #70 honesty invariant).
         excluded_titles = _clean_titles(
-            store.incomplete_document_titles(session_factory)
+            store.incomplete_document_titles(session_factory, workspace_ids)
         )
     if subject is not None:
         # A named subject ("what does alpha say about ...?") sections
@@ -1839,6 +2121,7 @@ def query(
     session_factory: SessionFactoryDep,
     embedding_provider: EmbeddingProviderDep,
     generation_provider: GenerationProviderDep,
+    principal: PrincipalDep,
 ) -> QueryResponse:
     """Issue #92: one structured observability log line per query.
 
@@ -1849,6 +2132,12 @@ def query(
     groundtruth.api.observability).
     """
     observation = QueryObservation()
+    rate_key = principal.workspace_id or "anonymous"
+    if not check_query_rate(rate_key):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many questions — please wait a minute and try again.",
+        )
     scope_ids = _requested_scope_ids(request)
     observation.scope_size = len(scope_ids) if scope_ids else None
     wrapped_embedding = (
@@ -1868,6 +2157,7 @@ def query(
             wrapped_embedding,
             wrapped_generation,
             observation,
+            principal,
         )
     except HTTPException as exc:
         observation.emit(decision="ERROR", status_code=exc.status_code)
@@ -1892,7 +2182,11 @@ def _query_impl(
     embedding_provider,
     generation_provider,
     observation: QueryObservation,
+    principal: Principal = ANONYMOUS,
 ) -> QueryResponse:
+    # Issue #94: every lookup below is confined to workspaces this
+    # caller may read; cross-owner ids behave as unknown ids.
+    workspace_ids = _readable_workspaces(principal, request.workspace_id)
     # Trust behavior: until an evidence store is configured, never fabricate an answer.
     scope_ids = _requested_scope_ids(request)
     if session_factory is None:
@@ -1907,11 +2201,16 @@ def _query_impl(
     # answer from a document the user did not scope to, and an unknown
     # id in a multi-document selection is never quietly dropped.
     if scope_ids:
-        existing = store.existing_document_ids(session_factory, scope_ids)
+        existing = store.existing_document_ids(
+            session_factory, scope_ids, workspace_ids
+        )
         for doc_id in scope_ids:
             if doc_id not in existing:
                 known_job = jobs.get_ingestion_job(session_factory, doc_id)
-                if known_job is not None:
+                if (
+                    known_job is not None
+                    and known_job.workspace_id in workspace_ids
+                ):
                     raise HTTPException(
                         status_code=404,
                         detail=(
@@ -1939,12 +2238,14 @@ def _query_impl(
     if is_topicless_question(request.question):
         stored = [
             doc
-            for doc in store.list_documents(session_factory)
+            for doc in store.list_documents(session_factory, workspace_ids)
             if doc.status == "stored"
         ]
         excluded_titles: list[str] = []
         if not scope_ids:
-            excluded_titles = store.incomplete_document_titles(session_factory)
+            excluded_titles = store.incomplete_document_titles(
+                session_factory, workspace_ids
+            )
         if scope_ids:
             by_id = {doc.document_id: doc for doc in stored}
             stored = [by_id[doc_id] for doc_id in scope_ids if doc_id in by_id]
@@ -1952,7 +2253,9 @@ def _query_impl(
             # them as not searched instead of dropping them silently.
             missing = [doc_id for doc_id in scope_ids if doc_id not in by_id]
             if missing:
-                known_titles = store.document_titles(session_factory, missing)
+                known_titles = store.document_titles(
+                    session_factory, missing, workspace_ids
+                )
                 excluded_titles = [
                     known_titles.get(doc_id) or "Untitled document"
                     for doc_id in missing
@@ -1989,6 +2292,7 @@ def _query_impl(
                 text,
                 top_k=top_k,
                 document_ids=(scope_ids if doc_ids is None else doc_ids) or None,
+                workspace_ids=workspace_ids,
             )
         except retrieval_service.UnknownDocumentError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -2033,6 +2337,7 @@ def _query_impl(
                 scope_ids=scope_ids,
                 run_search=run_search,
                 generation_provider=generation_provider,
+                workspace_ids=workspace_ids,
             )
             if broad_response is not None:
                 return broad_response

@@ -82,6 +82,7 @@ class IngestionJob:
     updated_at: datetime | None
     retry_count: int = 0
     last_retry_at: datetime | None = None
+    workspace_id: str = "public-demo"
     attempt_token: str | None = None
 
 
@@ -98,6 +99,7 @@ def _to_job(row: IngestionJobRow) -> IngestionJob:
         updated_at=row.updated_at,
         retry_count=getattr(row, "retry_count", 0) or 0,
         last_retry_at=getattr(row, "last_retry_at", None),
+        workspace_id=getattr(row, "workspace_id", "") or "",
         attempt_token=getattr(row, "attempt_token", None),
     )
 
@@ -132,6 +134,7 @@ def create_ingestion_job(
     version_id: str,
     filename: str | None,
     chunks_total: int,
+    workspace_id: str = "public-demo",
 ) -> tuple[IngestionJob, bool]:
     """Insert a ``processing`` job row, or return the existing row if a
     concurrent upload of the same content already created one (the
@@ -144,6 +147,7 @@ def create_ingestion_job(
     try:
         row = IngestionJobRow(
             document_id=document_id,
+            workspace_id=workspace_id,
             version_id=version_id,
             filename=filename,
             status="processing",
@@ -217,6 +221,7 @@ def claim_reupload(
     session_factory,
     document_id: str,
     *,
+    workspace_id: str | None = None,
     filename: str | None = None,
     chunks_total: int | None = None,
     chunks_done: int = 0,
@@ -247,14 +252,15 @@ def claim_reupload(
         fields[IngestionJobRow.chunks_total] = chunks_total
     session = session_factory()
     try:
-        claimed = (
-            session.query(IngestionJobRow)
-            .filter(
-                IngestionJobRow.document_id == document_id,
-                IngestionJobRow.status != "processing",
-            )
-            .update(fields, synchronize_session=False)
+        claim_query = session.query(IngestionJobRow).filter(
+            IngestionJobRow.document_id == document_id,
+            IngestionJobRow.status != "processing",
         )
+        if workspace_id is not None:
+            claim_query = claim_query.filter(
+                IngestionJobRow.workspace_id == workspace_id
+            )
+        claimed = claim_query.update(fields, synchronize_session=False)
         session.commit()
     finally:
         session.close()
@@ -367,6 +373,7 @@ def claim_retry(
     session_factory,
     document_id: str,
     *,
+    workspace_id: str | None = None,
     cooldown_seconds: float = RETRY_COOLDOWN_SECONDS,
     max_retries: int = MAX_JOB_RETRIES,
     now: datetime | None = None,
@@ -385,29 +392,30 @@ def claim_retry(
     moment = now or datetime.now(UTC).replace(tzinfo=None)
     session = session_factory()
     try:
-        claimed = (
-            session.query(IngestionJobRow)
-            .filter(
-                IngestionJobRow.document_id == document_id,
-                IngestionJobRow.status.notin_(["processing", "succeeded"]),
-                IngestionJobRow.retry_count < max_retries,
-                (IngestionJobRow.last_retry_at.is_(None))
-                | (
-                    IngestionJobRow.last_retry_at
-                    <= moment - timedelta(seconds=cooldown_seconds)
-                ),
+        claim_query = session.query(IngestionJobRow).filter(
+            IngestionJobRow.document_id == document_id,
+            IngestionJobRow.status.notin_(["processing", "succeeded"]),
+            IngestionJobRow.retry_count < max_retries,
+            (IngestionJobRow.last_retry_at.is_(None))
+            | (
+                IngestionJobRow.last_retry_at
+                <= moment - timedelta(seconds=cooldown_seconds)
+            ),
+        )
+        if workspace_id is not None:
+            claim_query = claim_query.filter(
+                IngestionJobRow.workspace_id == workspace_id
             )
-            .update(
-                {
-                    IngestionJobRow.status: "processing",
-                    IngestionJobRow.error: None,
-                    IngestionJobRow.retry_count: IngestionJobRow.retry_count + 1,
-                    IngestionJobRow.last_retry_at: moment,
-                    IngestionJobRow.attempt_token: uuid.uuid4().hex,
-                    IngestionJobRow.updated_at: moment,
-                },
-                synchronize_session=False,
-            )
+        claimed = claim_query.update(
+            {
+                IngestionJobRow.status: "processing",
+                IngestionJobRow.error: None,
+                IngestionJobRow.retry_count: IngestionJobRow.retry_count + 1,
+                IngestionJobRow.last_retry_at: moment,
+                IngestionJobRow.attempt_token: uuid.uuid4().hex,
+                IngestionJobRow.updated_at: moment,
+            },
+            synchronize_session=False,
         )
         session.commit()
     finally:

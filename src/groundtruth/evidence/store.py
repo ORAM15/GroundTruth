@@ -40,8 +40,12 @@ from groundtruth.evidence.db import (
     IngestionJobRow,
 )
 
+PUBLIC_WORKSPACE_ID = "public-demo"
 
-def incomplete_document_ids(session, document_ids=None) -> set[str]:
+
+def incomplete_document_ids(
+    session, document_ids=None, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> set[str]:
     """Document ids whose ingestion has not completed (GT-11).
 
     A document is incomplete when it has a job row in ``processing`` or
@@ -57,6 +61,9 @@ def incomplete_document_ids(session, document_ids=None) -> set[str]:
     jobs_query = session.query(IngestionJobRow.document_id).filter(
         IngestionJobRow.status != "succeeded"
     )
+    jobs_query = jobs_query.filter(
+        IngestionJobRow.workspace_id.in_(sorted(workspace_ids))
+    )
     if document_ids is not None:
         jobs_query = jobs_query.filter(
             IngestionJobRow.document_id.in_(sorted(document_ids))
@@ -68,6 +75,7 @@ def incomplete_document_ids(session, document_ids=None) -> set[str]:
     chunk_counts_query = (
         session.query(DocumentVersionRow.document_id, func.count(ChunkRow.id))
         .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
+        .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
         .group_by(DocumentVersionRow.document_id)
     )
     embedded_counts_query = (
@@ -77,8 +85,12 @@ def incomplete_document_ids(session, document_ids=None) -> set[str]:
         )
         .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
         .join(ChunkEmbeddingRow, ChunkEmbeddingRow.chunk_id == ChunkRow.id)
+        .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
         .group_by(DocumentVersionRow.document_id)
     )
+    ws_filter = DocumentRow.workspace_id.in_(sorted(workspace_ids))
+    chunk_counts_query = chunk_counts_query.filter(ws_filter)
+    embedded_counts_query = embedded_counts_query.filter(ws_filter)
     if document_ids is not None:
         scoped = DocumentVersionRow.document_id.in_(sorted(document_ids))
         chunk_counts_query = chunk_counts_query.filter(scoped)
@@ -134,6 +146,8 @@ class DocumentSummary:
     # partially staged failures, where re-upload is the honest path.
     retryable: bool = False
     chunks_done: int | None = None
+    # Issue #94: owning workspace ("public-demo" or a private id).
+    workspace_id: str = PUBLIC_WORKSPACE_ID
 
 
 # Plain-words list reasons for non-stored documents. Raw job error text
@@ -201,7 +215,9 @@ def _filename_title(filename: str | None) -> str:
     return " ".join(stem.split()) or "Untitled document"
 
 
-def list_documents(session_factory) -> list[DocumentSummary]:
+def list_documents(
+    session_factory, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> list[DocumentSummary]:
     """Every known document, newest first, with its ingestion state.
 
     Stored documents carry their total chunk count across versions;
@@ -220,6 +236,8 @@ def list_documents(session_factory) -> list[DocumentSummary]:
         chunk_counts = dict(
             session.query(DocumentVersionRow.document_id, func.count(ChunkRow.id))
             .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .filter(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             .group_by(DocumentVersionRow.document_id)
             .all()
         )
@@ -237,10 +255,19 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                 IngestionJobRow.error,
                 IngestionJobRow.retry_count,
                 IngestionJobRow.created_at,
-            ).all()
+                IngestionJobRow.workspace_id,
+            )
+            .filter(IngestionJobRow.workspace_id.in_(sorted(workspace_ids)))
+            .all()
         }
         staged_by_version = dict(
             session.query(ChunkRow.document_version_id, func.count(ChunkRow.id))
+            .join(
+                DocumentVersionRow,
+                DocumentVersionRow.id == ChunkRow.document_version_id,
+            )
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .filter(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             .group_by(ChunkRow.document_version_id)
             .all()
         )
@@ -251,6 +278,8 @@ def list_documents(session_factory) -> list[DocumentSummary]:
             )
             .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
             .join(ChunkEmbeddingRow, ChunkEmbeddingRow.chunk_id == ChunkRow.id)
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .filter(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             .group_by(DocumentVersionRow.document_id)
             .all()
         )
@@ -262,7 +291,9 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                 DocumentRow.title,
                 DocumentRow.metadata_json,
                 DocumentRow.created_at,
+                DocumentRow.workspace_id,
             )
+            .filter(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             .order_by(DocumentRow.created_at.desc(), DocumentRow.id)
             .all()
         )
@@ -289,6 +320,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                                 "document — upload it again to retry."
                             ),
                             pages_with_text=_meta_int(metadata, "pages_with_text"),
+                            workspace_id=row.workspace_id,
                         )
                     )
                 elif embedded_by_document.get(row.id, 0) < actual_chunks:
@@ -317,6 +349,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                             chunks_total=actual_chunks,
                             retryable=retryable,
                             chunks_done=embedded_by_document.get(row.id, 0),
+                            workspace_id=row.workspace_id,
                         )
                     )
                 else:
@@ -330,6 +363,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                             created_at=row.created_at,
                             status="stored",
                             pages_with_text=_meta_int(metadata, "pages_with_text"),
+                            workspace_id=row.workspace_id,
                         )
                     )
             else:
@@ -350,6 +384,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                         chunks_total=job.chunks_total,
                         retryable=retryable,
                         chunks_done=job.chunks_done,
+                        workspace_id=row.workspace_id,
                     )
                 )
         for document_id, job in jobs.items():
@@ -377,6 +412,7 @@ def list_documents(session_factory) -> list[DocumentSummary]:
                     reason=reason,
                     chunks_total=job.chunks_total,
                     chunks_done=job.chunks_done,
+                    workspace_id=job.workspace_id,
                 )
             )
         # Newest first; document_id ascending as the stable tie-break.
@@ -389,7 +425,9 @@ def list_documents(session_factory) -> list[DocumentSummary]:
         session.close()
 
 
-def document_exists(session_factory, document_id: str) -> bool:
+def document_exists(
+    session_factory, document_id: str, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> bool:
     """Whether a document row with this id exists at all (issue #65).
 
     Used by the query endpoint to reject an unknown scope before any
@@ -400,14 +438,21 @@ def document_exists(session_factory, document_id: str) -> bool:
     session = session_factory()
     try:
         return (
-            session.query(DocumentRow).filter(DocumentRow.id == document_id).first()
+            session.query(DocumentRow)
+            .filter(
+                DocumentRow.id == document_id,
+                DocumentRow.workspace_id.in_(sorted(workspace_ids)),
+            )
+            .first()
             is not None
         )
     finally:
         session.close()
 
 
-def existing_document_ids(session_factory, document_ids) -> set[str]:
+def existing_document_ids(
+    session_factory, document_ids, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> set[str]:
     """Which of ``document_ids`` have a document row (one query).
 
     The query endpoint validates a whole multi-document selection
@@ -416,7 +461,10 @@ def existing_document_ids(session_factory, document_ids) -> set[str]:
     try:
         rows = (
             session.query(DocumentRow.id)
-            .filter(DocumentRow.id.in_(list(document_ids)))
+            .filter(
+                DocumentRow.id.in_(list(document_ids)),
+                DocumentRow.workspace_id.in_(sorted(workspace_ids)),
+            )
             .all()
         )
         return {row[0] for row in rows}
@@ -424,7 +472,9 @@ def existing_document_ids(session_factory, document_ids) -> set[str]:
         session.close()
 
 
-def document_titles(session_factory, document_ids) -> dict[str, str]:
+def document_titles(
+    session_factory, document_ids, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> dict[str, str]:
     """Titles by document id, including documents still processing
     (including job-only rows) — guidance under a scope needs
     to name a ticked-but-unsearchable document, not drop it."""
@@ -432,12 +482,18 @@ def document_titles(session_factory, document_ids) -> dict[str, str]:
     try:
         titles = dict(
             session.query(DocumentRow.id, DocumentRow.title)
-            .filter(DocumentRow.id.in_(list(document_ids)))
+            .filter(
+                DocumentRow.id.in_(list(document_ids)),
+                DocumentRow.workspace_id.in_(sorted(workspace_ids)),
+            )
             .all()
         )
         for document_id, filename in (
             session.query(IngestionJobRow.document_id, IngestionJobRow.filename)
-            .filter(IngestionJobRow.document_id.in_(list(document_ids)))
+            .filter(
+                IngestionJobRow.document_id.in_(list(document_ids)),
+                IngestionJobRow.workspace_id.in_(sorted(workspace_ids)),
+            )
             .all()
         ):
             titles.setdefault(document_id, _filename_title(filename))
@@ -446,19 +502,26 @@ def document_titles(session_factory, document_ids) -> dict[str, str]:
         session.close()
 
 
-def incomplete_document_titles(session_factory) -> list[str]:
+def incomplete_document_titles(
+    session_factory, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> list[str]:
     """Titles of documents whose ingestion has not completed, in id
     order. A library-wide answer that
     claims to cover every document (issue #71 broad sections) must
     name them as not searched yet instead of omitting them."""
     session = session_factory()
     try:
-        incomplete = incomplete_document_ids(session)
+        incomplete = incomplete_document_ids(
+            session, workspace_ids=workspace_ids
+        )
         if not incomplete:
             return []
         titles = dict(
             session.query(DocumentRow.id, DocumentRow.title)
-            .filter(DocumentRow.id.in_(list(incomplete)))
+            .filter(
+                DocumentRow.id.in_(list(incomplete)),
+                DocumentRow.workspace_id.in_(sorted(workspace_ids)),
+            )
             .all()
         )
         # Job-only incomplete documents (partial rows cleaned up after
@@ -467,7 +530,10 @@ def incomplete_document_titles(session_factory) -> list[str]:
         # filename instead of omitting them silently (#80).
         for document_id, filename in (
             session.query(IngestionJobRow.document_id, IngestionJobRow.filename)
-            .filter(IngestionJobRow.document_id.in_(list(incomplete)))
+            .filter(
+                IngestionJobRow.document_id.in_(list(incomplete)),
+                IngestionJobRow.workspace_id.in_(sorted(workspace_ids)),
+            )
             .all()
         ):
             if document_id not in titles:
@@ -477,16 +543,23 @@ def incomplete_document_titles(session_factory) -> list[str]:
         session.close()
 
 
-def find_stored_version(session_factory, content_hash: str) -> StoredDocument | None:
-    """Return the stored version for ``content_hash``, or ``None``.
+def find_stored_version(
+    session_factory, content_hash: str, workspace_id: str = PUBLIC_WORKSPACE_ID
+) -> StoredDocument | None:
+    """Return the stored version for ``content_hash`` IN ONE WORKSPACE.
 
-    Lets callers detect a duplicate upload before paying for work (such as
-    embedding calls) that a duplicate would waste."""
+    Duplicate detection is workspace-scoped (issue #94): the same
+    content in another user's workspace (or the demo) is not a
+    duplicate, must not be returned, and must not reveal existence."""
     session = session_factory()
     try:
         row = (
             session.query(DocumentVersionRow)
-            .filter_by(content_hash=content_hash)
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .filter(
+                DocumentVersionRow.content_hash == content_hash,
+                DocumentRow.workspace_id == workspace_id,
+            )
             .one_or_none()
         )
         if row is None:
@@ -538,10 +611,16 @@ def _embedding_row(
 def _add_document_and_version(session, document: Document, version: DocumentVersion) -> None:
     """Add the document + version rows and flush, so later inserts in the
     same transaction can reference them (GT-8's FK-safe ordering)."""
-    if session.get(DocumentRow, document.document_id) is None:
+    existing_doc = session.get(DocumentRow, document.document_id)
+    if existing_doc is not None and existing_doc.workspace_id != document.workspace_id:
+        # Id collision across workspaces must never merge rows or
+        # reveal the other workspace's document (issue #94).
+        raise ValueError("Document id already belongs to a different workspace.")
+    if existing_doc is None:
         session.add(
             DocumentRow(
                 id=document.document_id,
+                workspace_id=document.workspace_id,
                 title=document.title,
                 source_type=document.source_type,
                 source_uri=document.source_uri,
@@ -586,7 +665,11 @@ def persist_document(
     try:
         existing = (
             session.query(DocumentVersionRow)
-            .filter_by(content_hash=version.content_hash)
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .filter(
+                DocumentVersionRow.content_hash == version.content_hash,
+                DocumentRow.workspace_id == document.workspace_id,
+            )
             .one_or_none()
         )
         if existing is not None:
@@ -627,7 +710,13 @@ def persist_document(
             session.rollback()
             winner = (
                 session.query(DocumentVersionRow)
-                .filter_by(content_hash=version.content_hash)
+                .join(
+                    DocumentRow, DocumentRow.id == DocumentVersionRow.document_id
+                )
+                .filter(
+                    DocumentVersionRow.content_hash == version.content_hash,
+                    DocumentRow.workspace_id == document.workspace_id,
+                )
                 .one_or_none()
             )
             if winner is None:
@@ -933,16 +1022,42 @@ def discard_mismatched_embeddings(
         session.close()
 
 
-def delete_document(session_factory, document_id: str) -> None:
-    """Delete a document and everything attached to it, in one transaction.
+def delete_document(
+    session_factory,
+    document_id: str,
+    *,
+    workspace_id: str | None = None,
+    include_job: bool = False,
+) -> bool:
+    """Delete a document and everything attached, in one transaction.
 
-    Deletes run in FK-safe order — embeddings, chunks, versions, document —
-    because the bulk deletes below do not trigger the ORM delete-orphan
-    cascades and ChunkEmbeddingRow has no relationship at all. Deleting a
-    document that does not exist is a no-op.
+    With ``workspace_id`` set (the API delete path, issue #94) the
+    delete only happens when the document — or its job, for a
+    job-only row — belongs to that workspace; otherwise nothing is
+    deleted and False is returned, indistinguishable from absent.
+    ``include_job`` also removes the ingestion job row so a deleted
+    document does not resurface as a job-only list row. Internal
+    cleanup callers omit both and keep the old behaviour.
     """
     session = session_factory()
     try:
+        if workspace_id is not None:
+            doc_ws = (
+                session.query(DocumentRow.workspace_id)
+                .filter_by(id=document_id)
+                .scalar()
+            )
+            job_ws = (
+                session.query(IngestionJobRow.workspace_id)
+                .filter_by(document_id=document_id)
+                .scalar()
+            )
+            if doc_ws is None and job_ws is None:
+                return False
+            if (doc_ws is not None and doc_ws != workspace_id) or (
+                job_ws is not None and job_ws != workspace_id
+            ):
+                return False
         version_ids = [
             row_id
             for (row_id,) in session.query(DocumentVersionRow.id)
@@ -966,13 +1081,121 @@ def delete_document(session_factory, document_id: str) -> None:
             session.query(DocumentVersionRow).filter(
                 DocumentVersionRow.id.in_(version_ids)
             ).delete(synchronize_session=False)
-        session.query(DocumentRow).filter_by(id=document_id).delete(
-            synchronize_session=False
+        doc_delete = session.query(DocumentRow).filter_by(id=document_id)
+        job_delete = session.query(IngestionJobRow).filter_by(
+            document_id=document_id
         )
+        if workspace_id is not None:
+            doc_delete = doc_delete.filter(
+                DocumentRow.workspace_id == workspace_id
+            )
+            job_delete = job_delete.filter(
+                IngestionJobRow.workspace_id == workspace_id
+            )
+        doc_delete.delete(synchronize_session=False)
+        if include_job:
+            job_delete.delete(synchronize_session=False)
         session.commit()
+        return True
     except Exception:
         session.rollback()
         raise
+    finally:
+        session.close()
+
+
+def workspace_document_count(session_factory, workspace_id: str) -> int:
+    session = session_factory()
+    try:
+        return (
+            session.query(func.count(DocumentRow.id))
+            .filter(DocumentRow.workspace_id == workspace_id)
+            .scalar()
+            or 0
+        )
+    finally:
+        session.close()
+
+
+def export_workspace(session_factory, workspace_id: str) -> list[dict]:
+    """All documents + chunk texts in ONE workspace (issue #94 export).
+
+    Owner-only by construction: the workspace filter is in SQL and
+    callers pass the authenticated user's own workspace id. Embeddings
+    are not exported (derived data, large); text + lineage is the
+    user's data."""
+    session = session_factory()
+    try:
+        documents = []
+        doc_rows = (
+            session.query(DocumentRow)
+            .filter(DocumentRow.workspace_id == workspace_id)
+            .order_by(DocumentRow.created_at, DocumentRow.id)
+            .all()
+        )
+        for doc in doc_rows:
+            versions = []
+            for version in doc.versions:
+                chunks = (
+                    session.query(ChunkRow)
+                    .filter(ChunkRow.document_version_id == version.id)
+                    .order_by(ChunkRow.ordinal, ChunkRow.id)
+                    .all()
+                )
+                versions.append(
+                    {
+                        "version_id": version.id,
+                        "content_hash": version.content_hash,
+                        "chunks": [
+                            {
+                                "chunk_id": chunk.id,
+                                "ordinal": chunk.ordinal,
+                                "page_start": chunk.page_start,
+                                "page_end": chunk.page_end,
+                                "text": chunk.text,
+                            }
+                            for chunk in chunks
+                        ],
+                    }
+                )
+            documents.append(
+                {
+                    "document_id": doc.id,
+                    "status": "stored",
+                    "title": doc.title,
+                    "filename": (doc.metadata_json or {}).get("filename"),
+                    "created_at": (
+                        doc.created_at.isoformat() if doc.created_at else None
+                    ),
+                    "versions": versions,
+                }
+            )
+        # Job-only rows (failed/processing before staging finished)
+        # are the owner's data too: export names them honestly with
+        # no chunk text rather than omitting them silently.
+        known = {doc["document_id"] for doc in documents}
+        for job in (
+            session.query(IngestionJobRow)
+            .filter(IngestionJobRow.workspace_id == workspace_id)
+            .order_by(IngestionJobRow.created_at, IngestionJobRow.document_id)
+            .all()
+        ):
+            if job.document_id not in known:
+                documents.append(
+                    {
+                        "document_id": job.document_id,
+                        "title": _filename_title(job.filename),
+                        "filename": job.filename,
+                        "status": job.status,
+                        "created_at": (
+                            job.created_at.isoformat()
+                            if job.created_at
+                            else None
+                        ),
+                        "versions": [],
+                    }
+                )
+        return documents
     finally:
         session.close()
 
@@ -1013,7 +1236,9 @@ def persist_document_sliced(
     the same ``content_hash`` already stored short-circuits before any
     embedding call, exactly like the duplicate pre-check in the API.
     """
-    existing = find_stored_version(session_factory, version.content_hash)
+    existing = find_stored_version(
+        session_factory, version.content_hash, document.workspace_id
+    )
     if existing is not None:
         return existing
 
@@ -1050,7 +1275,9 @@ def persist_document_sliced(
                     # primary keys); treat this upload as the duplicate
                     # instead of failing it — and do NOT clean up, the rows
                     # now in the store are the winner's, not ours.
-                    winner = find_stored_version(session_factory, version.content_hash)
+                    winner = find_stored_version(
+                        session_factory, version.content_hash, document.workspace_id
+                    )
                     if winner is None:
                         raise
                     return winner

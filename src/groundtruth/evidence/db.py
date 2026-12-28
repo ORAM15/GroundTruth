@@ -25,6 +25,12 @@ class Base(DeclarativeBase):
 class DocumentRow(Base):
     __tablename__ = "documents"
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    # Issue #94: owning workspace. Existing/demo rows are the public
+    # demo workspace; private rows carry their owner's workspace id.
+    # Every read/write path filters on this in SQL.
+    workspace_id: Mapped[str] = mapped_column(
+        String(64), default="public-demo", server_default="public-demo", index=True
+    )
     title: Mapped[str] = mapped_column(String(500))
     source_type: Mapped[str] = mapped_column(String(50))
     source_uri: Mapped[str] = mapped_column(Text)
@@ -78,6 +84,10 @@ class IngestionJobRow(Base):
     __tablename__ = "ingestion_jobs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     document_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    # Issue #94: workspace that owns this job/document (see DocumentRow).
+    workspace_id: Mapped[str] = mapped_column(
+        String(64), default="public-demo", server_default="public-demo", index=True
+    )
     version_id: Mapped[str] = mapped_column(String(128))
     filename: Mapped[str | None] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(50))  # processing | succeeded | failed
@@ -179,6 +189,10 @@ _ADDITIVE_COLUMNS = (
     ("ingestion_jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0"),
     ("ingestion_jobs", "last_retry_at", "TIMESTAMP"),
     ("ingestion_jobs", "attempt_token", "VARCHAR(64)"),
+    # Issue #94 workspace ownership: existing rows are the public
+    # demo corpus, which is exactly what the default says.
+    ("documents", "workspace_id", "VARCHAR(64) NOT NULL DEFAULT 'public-demo'"),
+    ("ingestion_jobs", "workspace_id", "VARCHAR(64) NOT NULL DEFAULT 'public-demo'"),
 )
 
 

@@ -96,7 +96,11 @@ from groundtruth.evidence.db import (
     IngestionJobRow,
 )
 from groundtruth.evidence.embeddings import EmbeddingProvider as BatchEmbeddingProvider
-from groundtruth.evidence.store import _filename_title, incomplete_document_ids
+from groundtruth.evidence.store import (
+    PUBLIC_WORKSPACE_ID,
+    _filename_title,
+    incomplete_document_ids,
+)
 from groundtruth.retrieval.dense import cosine_similarity
 from groundtruth.retrieval.lexical import LexicalRetriever
 from groundtruth.retrieval.models import RetrievalResult, reciprocal_rank_fusion
@@ -217,7 +221,9 @@ class _RankedRow:
     score: float
 
 
-def _incomplete_titles(session, documents, excluded) -> tuple[str, ...]:
+def _incomplete_titles(
+    session, documents, excluded, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+) -> tuple[str, ...]:
     """Titles for incomplete documents, in sorted-id order (the old
     ``_load_corpus`` order), falling back to the ingestion job's
     filename for job-only rows. One bounded query, only when needed."""
@@ -226,7 +232,8 @@ def _incomplete_titles(session, documents, excluded) -> tuple[str, ...]:
     filenames = dict(
         session.execute(
             select(IngestionJobRow.document_id, IngestionJobRow.filename).where(
-                IngestionJobRow.document_id.in_(sorted(excluded))
+                IngestionJobRow.document_id.in_(sorted(excluded)),
+                IngestionJobRow.workspace_id.in_(sorted(workspace_ids)),
             )
         ).all()
     )
@@ -238,7 +245,9 @@ def _incomplete_titles(session, documents, excluded) -> tuple[str, ...]:
     )
 
 
-def _load_corpus(session_factory, document_ids=None):
+def _load_corpus(
+    session_factory, document_ids=None, workspace_ids=(PUBLIC_WORKSPACE_ID,)
+):
     """Load stored chunks as domain objects plus their embeddings and
     per-document citation metadata (title / original filename).
 
@@ -255,19 +264,23 @@ def _load_corpus(session_factory, document_ids=None):
     """
     session = session_factory()
     try:
-        excluded = incomplete_document_ids(session, document_ids)
+        excluded = incomplete_document_ids(
+            session, document_ids, workspace_ids=workspace_ids
+        )
         documents = {
             row.id: row
             for row in session.execute(
                 select(
                     DocumentRow.id, DocumentRow.title, DocumentRow.metadata_json
-                )
+                ).where(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             ).all()
         }
         versions = {
             row.id: row
             for row in session.execute(
                 select(DocumentVersionRow.id, DocumentVersionRow.document_id)
+                .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+                .where(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             ).all()
         }
         chunk_query = (
@@ -289,6 +302,8 @@ def _load_corpus(session_factory, document_ids=None):
                 DocumentVersionRow,
                 DocumentVersionRow.id == ChunkRow.document_version_id,
             )
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .where(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
             .order_by(ChunkRow.ordinal, ChunkRow.id)
         )
         if document_ids is not None:
@@ -335,7 +350,9 @@ def _load_corpus(session_factory, document_ids=None):
             filename = (document.metadata_json or {}).get("filename")
             return doc_id, document.title, filename
 
-        incomplete_titles = _incomplete_titles(session, documents, excluded)
+        incomplete_titles = _incomplete_titles(
+            session, documents, excluded, workspace_ids
+        )
         return chunks, embeddings, citation, documents, excluded, incomplete_titles
     finally:
         session.close()
@@ -618,6 +635,7 @@ def search(
     threshold: float | None = None,
     document_id: str | None = None,
     document_ids: Sequence[str] | None = None,
+    workspace_ids: Sequence[str] = (PUBLIC_WORKSPACE_ID,),
 ) -> QueryOutcome:
     """Run hybrid retrieval for ``question`` over the evidence store and
     apply the abstention gate described in the module docstring.
@@ -668,24 +686,32 @@ def search(
             top_k=top_k,
             threshold=threshold,
             scope_ids=scope_ids,
+            workspace_ids=tuple(workspace_ids),
         )
     finally:
         session.close()
 
 
-def _search_in_session(session, provider, question, *, top_k, threshold, scope_ids):
+def _search_in_session(
+    session, provider, question, *, top_k, threshold, scope_ids, workspace_ids
+):
     dialect_name = session.bind.dialect.name if session.bind is not None else ""
     # Document metadata: scoped queries read only the selected rows;
     # unscoped reads one small row per document (id/title/filename),
     # never chunk content.
+    # Issue #94: workspace ownership is a SQL filter, not a
+    # post-filter — another user's documents never enter this
+    # session's document set, corpus, titles, or ranking.
     documents_query = select(
         DocumentRow.id, DocumentRow.title, DocumentRow.metadata_json
-    )
+    ).where(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
     if scope_ids:
         documents_query = documents_query.where(DocumentRow.id.in_(scope_ids))
     documents = {row.id: row for row in session.execute(documents_query).all()}
     excluded = incomplete_document_ids(
-        session, set(scope_ids) if scope_ids else None
+        session,
+        set(scope_ids) if scope_ids else None,
+        workspace_ids=workspace_ids,
     )
 
     if scope_ids:
@@ -710,6 +736,8 @@ def _search_in_session(session, provider, question, *, top_k, threshold, scope_i
             func.min(ChunkRow.ordinal),
         )
         .join(ChunkRow, ChunkRow.document_version_id == DocumentVersionRow.id)
+        .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+        .where(DocumentRow.workspace_id.in_(sorted(workspace_ids)))
         .group_by(DocumentVersionRow.document_id)
     )
     if scope_ids:
@@ -754,7 +782,7 @@ def _search_in_session(session, provider, question, *, top_k, threshold, scope_i
         # Documents exist but every one is still ingesting/failed:
         # that is a processing state, not an empty store — saying
         # "nothing uploaded" would be false (issue #69 plain words).
-        pending = _incomplete_titles(session, documents, excluded)
+        pending = _incomplete_titles(session, documents, excluded, workspace_ids)
         if pending:
             return QueryOutcome(
                 sufficient=False,
@@ -806,7 +834,9 @@ def _search_in_session(session, provider, question, *, top_k, threshold, scope_i
             else "Untitled document"
             for doc_id in ordered_docs
         )
-        excluded_titles = _incomplete_titles(session, documents, excluded)
+        excluded_titles = _incomplete_titles(
+            session, documents, excluded, workspace_ids
+        )
 
     def citation_for(document_id):
         document = documents.get(document_id)

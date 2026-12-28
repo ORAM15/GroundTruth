@@ -240,6 +240,15 @@ Free-tier caveats:
 - **Gemini free tier** has per-minute/daily request quotas; heavy evaluation
   runs may need to be spread out.
 
+Operations (issue #96): after each deploy run the synthetic-only smoke
+test — `python3 scripts/smoke_test.py --base-url <url>` — per
+`docs/operations/POST_DEPLOY_SMOKE.md`. Performance/cost budget and
+alert thresholds: `docs/operations/PERF_COST_BUDGET.md`.
+Backup/restore drill and secrets rotation:
+`docs/operations/BACKUP_RESTORE_AND_SECRETS.md`. The UI shows an
+honest waking state during Render cold starts instead of pretending
+to be instant.
+
 ## AI Engineering & Checkpoints
 All autonomous implementations must strictly follow the rules defined in `DEVELOPMENT.md` and operate through the checkpoint tracking system in `docs/project-state/`.
 The PostgreSQL/pgvector adapters are configuration-driven; no credentials are committed. The current query API abstains until an authorized evidence store is configured.

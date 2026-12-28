@@ -35,7 +35,7 @@
       <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light theme">Light theme</button>
       <span id="workspace-badge" class="workspace-badge">Public demo</span>
       <button type="button" id="export-button" class="theme-toggle" hidden>Export my documents</button>
-      <span class="library-count"><span id="library-count">0</span> in evidence</span>
+      <span class="library-count"><span id="library-count">…</span> in evidence</span>
       <div class="status" title="Service status from /ready">
         <span id="status-dot" class="status-dot status-unknown" aria-hidden="true"></span>
         <span id="status-text">checking status…</span>
@@ -43,6 +43,20 @@
     </div>
   </div>
 </header>
+
+<!-- Cold-start honesty (#96): the free demo server sleeps when idle.
+     While the first status check is still pending this panel says so
+     plainly, counts the wait, and offers a retry — never a fake
+     instant-ready claim. Hidden again on any definitive answer. -->
+<section id="waking-panel" class="waking-panel" hidden>
+  <div class="waking-copy" role="status" aria-live="polite">
+    <p class="waking-title">Waking the demo server…</p>
+    <p id="waking-detail" class="waking-detail">The free server sleeps when nobody is using it, so it may be waking up — the first visit can take up to a minute. Your documents are stored separately and are not affected.</p>
+  </div>
+  <div class="waking-progress" aria-hidden="true"><span class="waking-progress-bar"></span></div>
+  <span id="waking-elapsed" class="waking-elapsed" aria-hidden="true"></span>
+  <button type="button" id="waking-retry" class="theme-toggle waking-retry">Retry now</button>
+</section>
 
 <main class="layout">
   <!-- Upload: its own panel so the current job state is always visible. -->
@@ -76,7 +90,7 @@
       <button type="button" id="all-documents-toggle" class="scope-toggle" aria-pressed="true">All documents</button>
       <span id="scope-summary" class="scope-summary" aria-live="polite">Searching all documents</span>
     </div>
-    <p id="documents-empty" class="empty-state">No documents stored yet. Upload a PDF to begin.</p>
+    <p id="documents-empty" class="empty-state">Loading the evidence library…</p>
     <ul id="documents-list" class="documents-list"></ul>
     <p id="documents-error" class="error-line" role="alert" hidden></p>
     <p class="panel-footnote">Documents still processing or failed appear here labelled as such and are not searchable until stored. If an upload is interrupted, use Retry beside the document to continue where it stopped, or upload the document again.</p>

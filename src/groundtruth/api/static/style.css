@@ -1089,3 +1089,217 @@ textarea:focus-visible,
   .doc-card { gap: 0.6rem; padding: 0.75rem 0.7rem; }
   .scope-controls { gap: 0.5rem; }
 }
+
+/* ---------------- landing + limitations (#98) ----------------
+ * Same owner palettes as the app shell: dark ink navy/indigo/teal,
+ * light ivory/charcoal/coral/chartreuse. Distinct zone tints,
+ * serif display type, flowy radii; motion is transform/opacity
+ * only and the global reduced-motion rule above disables it. */
+
+.landing {
+  max-width: 1440px;
+  margin: 1.25rem auto 0;
+  padding: 0 1.25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 1.25rem;
+  align-items: stretch;
+}
+
+.landing-copy,
+.receipt-demo {
+  border: 1px solid var(--line-soft);
+  border-radius: 24px;
+  padding: 1.6rem 1.7rem;
+  box-shadow: var(--shadow);
+  animation: gt-rise 360ms var(--ease) both;
+  min-width: 0;
+}
+
+.landing-copy { background: var(--zone-conversation); }
+.receipt-demo { background: var(--zone-inspector); animation-delay: 60ms; }
+
+.landing-eyebrow {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.landing-title {
+  margin: 0.5rem 0 0;
+  font-size: clamp(2rem, 4.2vw, 3.1rem);
+  line-height: 1.08;
+}
+
+.landing-lede { color: var(--muted); font-size: 1.05rem; line-height: 1.7; margin: 1rem 0 0; }
+
+.landing-actions { display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: center; margin-top: 1.3rem; }
+
+.landing-cta {
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 999px;
+  padding: 0.65rem 1.4rem;
+  transition: transform 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+.landing-cta:hover, .landing-cta:focus-visible { transform: translateY(-1px); box-shadow: var(--glow); }
+
+/* CTA contrast: white on light coral #d9483b is 4.25:1 (fails AA),
+ * so light uses the darker --accent (#b83227, 5.96:1); dark uses
+ * indigo --accent-strong (#4f46e5, 6.29:1). */
+:root[data-theme="dark"] .landing-cta { background: var(--accent-strong); }
+
+#ask-heading, #limitations-heading { scroll-margin-top: 6rem; }
+
+.landing-link { color: var(--accent-text); font-weight: 700; text-decoration: underline; text-underline-offset: 0.2em; }
+
+.landing-boundary {
+  margin: 1.3rem 0 0;
+  border-left: 4px solid var(--decline-line);
+  background: var(--decline-bg);
+  border-radius: 0 16px 16px 0;
+  padding: 0.8rem 1rem;
+  font-size: 0.925rem;
+  line-height: 1.65;
+}
+
+.receipt-label {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.receipt-question {
+  margin: 0.9rem 0 0;
+  background: var(--question-bg);
+  color: var(--question-text);
+  border-radius: 20px 20px 6px 20px;
+  padding: 0.85rem 1.1rem;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 1.05rem;
+}
+
+.receipt-answer {
+  margin-top: 0.9rem;
+  background: var(--panel-bg-raised);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px 20px 20px 20px;
+  padding: 0.95rem 1.15rem;
+}
+
+.receipt-answer p { margin: 0; line-height: 1.7; }
+.receipt-chip { margin-top: 0.7rem; cursor: pointer; }
+.receipt-chip[aria-expanded="true"] { box-shadow: var(--glow); }
+
+.receipt-inspector {
+  margin-top: 0.9rem;
+  border: 1px solid var(--verified-line);
+  background: var(--verified-soft);
+  border-radius: 16px;
+  padding: 0.9rem 1.05rem;
+  animation: gt-rise 240ms var(--ease) both;
+}
+
+.receipt-inspector[hidden] { display: none; }
+
+.receipt-inspector-head {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.verbatim-badge {
+  background: var(--scope-pill-bg);
+  color: var(--scope-pill-text);
+  border: 1px solid var(--verified-line);
+  border-radius: 999px;
+  padding: 0.1rem 0.65rem;
+  font-weight: 700;
+}
+
+.receipt-quote {
+  margin: 0.7rem 0 0;
+  font-family: var(--font-serif);
+  font-style: italic;
+  line-height: 1.7;
+}
+
+.receipt-quote mark {
+  background-image: linear-gradient(var(--highlight-bg), var(--highlight-bg));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  color: var(--highlight-text);
+  border-radius: 4px;
+  padding: 0 0.14em;
+  animation: gt-sweep 360ms var(--ease) 40ms both;
+}
+
+.receipt-note { color: var(--muted); font-size: 0.9rem; margin: 0.7rem 0 0; line-height: 1.65; }
+.receipt-decline { color: var(--muted); font-size: 0.925rem; margin: 1rem 0 0; line-height: 1.65; }
+
+.objectives {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+}
+
+.objective {
+  background: var(--zone-library);
+  border: 1px solid var(--line-soft);
+  border-radius: 20px;
+  padding: 1.1rem 1.2rem;
+  transition: transform 140ms var(--ease), box-shadow 140ms var(--ease);
+  min-width: 0;
+}
+
+.objective:hover { box-shadow: var(--shadow); }
+.objective h3 { margin: 0; font-size: 1.12rem; }
+.objective p { margin: 0.45rem 0 0; color: var(--muted); font-size: 0.925rem; line-height: 1.65; }
+
+.limitations {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0.5rem 1.25rem 1.5rem;
+}
+
+.limitations h2 { font-size: 1.6rem; margin: 0 0 0.3rem; }
+
+.limitations-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.limitation {
+  background: var(--panel-bg);
+  border: 1px solid var(--line-soft);
+  border-top: 4px solid var(--accent);
+  border-radius: 20px;
+  padding: 1.1rem 1.2rem;
+  min-width: 0;
+}
+
+.limitation h3 { margin: 0; font-size: 1.1rem; }
+.limitation p { margin: 0.45rem 0 0; color: var(--muted); font-size: 0.925rem; line-height: 1.65; }
+
+@media (max-width: 900px) {
+  .landing { grid-template-columns: minmax(0, 1fr); padding: 0 1rem; }
+  .landing-copy, .receipt-demo { padding: 1.25rem 1.2rem; }
+  .limitations { padding: 0.5rem 1rem 1.25rem; }
+}

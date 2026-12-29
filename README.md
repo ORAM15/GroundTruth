@@ -6,10 +6,20 @@ GroundTruth is a trustworthy evidence-grounded document QA system. It allows use
 
 ## Project State
 
-**Current Phase:** v1 — deployed (GT-1 through GT-5, plus GT-8–GT-11 production
-fixes). See `docs/portfolio/GT7_PORTFOLIO_PACK.md` for the demo script,
-interview Q&A, measured results, and the production-debugging story.
-**Current Status:** Live on Render (free tier) + Neon Postgres + Gemini free tier.
+**Current Phase:** Phases 0–6 slices merged (see the phase evidence
+table in `docs/release/PORTFOLIO_PACK.md`); Phase 7a release pack
+(issue #98) adds the landing receipt demo and honest limitations.
+Measured results: `docs/release/LIMITATIONS.md` (method, sample
+sizes, doubles vs live kept separate). First-audience options and
+the 5-user test plan: `docs/release/FIRST_AUDIENCE_AND_USER_TESTS.md`.
+The older `docs/portfolio/GT7_PORTFOLIO_PACK.md` is kept as history
+(production-debugging story GT-8…GT-11); its numbers are superseded.
+
+**Current Status:** Deployed on Render (free tier) + Neon Postgres +
+Gemini free tier, with the Neon document store currently suspended
+until its monthly transfer allowance resets — the app returns an
+honest store-unavailable state meanwhile, and live-gated proof is
+marked pending in the release docs, not claimed as done.
 
 The project is governed strictly by the following baseline documents:
 - `PRODUCT.md`: The definition of the product, user requirements, and scope.

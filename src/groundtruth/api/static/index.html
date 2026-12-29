@@ -58,6 +58,46 @@
   <button type="button" id="waking-retry" class="theme-toggle waking-retry">Retry now</button>
 </section>
 
+<!-- Landing (#98): the receipt, demonstrated before the app.
+     The example below is a labelled synthetic illustration of the
+     real flow (question -> cited answer -> inspector quote); it is
+     not a live answer and makes no measured claim. -->
+<section class="landing" aria-labelledby="landing-heading">
+  <div class="landing-copy">
+    <p class="landing-eyebrow">Evidence-grounded document QA</p>
+    <h2 id="landing-heading" class="landing-title">Every answer carries its receipt.</h2>
+    <p class="landing-lede">Ask your documents a question. GroundTruth answers only from passages it retrieved, shows citations naming the document and page, and lets you click a citation to see the exact quoted passage. When the evidence is not enough, it declines plainly instead of inventing a source.</p>
+    <div class="landing-actions">
+      <a class="landing-cta" href="#ask-heading">Try the demo below</a>
+      <a class="landing-link" href="#limitations-heading">Read the honest limitations</a>
+    </div>
+    <p class="landing-boundary"><strong>Demo boundaries:</strong> this is a public demo with synthetic documents — do not upload personal files. It runs on free tiers, so the first visit can take up to a minute to wake, and the document store can be temporarily unavailable when a free allowance is exhausted; the page says so honestly when that happens.</p>
+  </div>
+
+  <div class="receipt-demo" role="group" aria-label="Illustrated example of a cited answer and its evidence">
+    <p class="receipt-label">Illustrated example · synthetic document · not a live answer</p>
+    <p class="receipt-question">“What is the Zorath calibration key, and when does the vault open?”</p>
+    <div class="receipt-answer">
+      <p>The Zorath calibration key is <strong>amber-7421</strong>, and the vault opens only at dawn.</p>
+      <button type="button" id="receipt-chip" class="chip receipt-chip" aria-expanded="false" aria-controls="receipt-inspector">field_notes.pdf · p. 7 — check this citation</button>
+    </div>
+    <div id="receipt-inspector" class="receipt-inspector" hidden>
+      <p class="receipt-inspector-head"><span class="verbatim-badge">Verbatim</span> field_notes.pdf · page 7</p>
+      <blockquote class="receipt-quote">“…the record states: <mark>The Zorath calibration key is amber-7421 and the vault opens only at dawn.</mark> No other key is listed…”</blockquote>
+      <p class="receipt-note">That click is the product: claim, citation, exact passage — checked by code before the answer is shown, not decorated afterwards.</p>
+    </div>
+    <p class="receipt-decline">Ask about something the documents do not contain and the answer is an honest decline naming what was searched — rather than a confident guess.</p>
+  </div>
+
+  <div class="objectives" role="group" aria-label="What GroundTruth promises">
+    <article class="objective"><h3>Your documents, fully in</h3><p>An uploaded PDF becomes searchable in full, every page — or you get an explicit reason it could not be stored.</p></article>
+    <article class="objective"><h3>Answers with receipts</h3><p>Answers carry citations to a document, a page, and a verbatim quote you can open and check; code verifies them before the answer is shown.</p></article>
+    <article class="objective"><h3>Honest no's, in plain words</h3><p>When evidence is missing, the decline says what was searched and suggests narrower questions.</p></article>
+    <article class="objective"><h3>Questions as people ask them</h3><p>Specific questions get specific cited answers; broad ones get labelled cited sections plus what they do not cover.</p></article>
+    <article class="objective"><h3>No silent failures</h3><p>Large documents ingest in the background with honest progress and a retry path; interruptions are reported, never silent.</p></article>
+  </div>
+</section>
+
 <main class="layout">
   <!-- Upload: its own panel so the current job state is always visible. -->
   <section class="panel upload-panel" aria-labelledby="upload-heading">
@@ -139,6 +179,32 @@
   </aside>
 </main>
 <div id="inspector-backdrop" class="inspector-backdrop" hidden></div>
+
+<!-- Limitations (#98): measured numbers with method and sample
+     sizes; local doubles and live Gemini never mixed. Full text:
+     docs/release/LIMITATIONS.md in the repository. -->
+<section class="limitations" aria-labelledby="limitations-heading">
+  <h2 id="limitations-heading">Honest limitations</h2>
+  <p class="panel-note">GroundTruth is a measured system, not a marketed one. These are the numbers as recorded, with their limits attached.</p>
+  <div class="limitations-grid">
+    <article class="limitation">
+      <h3>Live Gemini check</h3>
+      <p>On 2026-12-27, against the deployed demo with one synthetic document (12 invented facts, 88 scoped queries): 24/24 answerable questions answered with the key fact and verified citations; 40/40 negative questions (near-miss, absent, distractor-scope, repeats) abstained; 24 further compound queries returned partials. Small, clean, synthetic sample — a gross-error check, not a production accuracy rate.</p>
+    </article>
+    <article class="limitation">
+      <h3>Local test doubles</h3>
+      <p>The CI golden set (45 synthetic cases, deterministic doubles — not Gemini) passes its regression gate, with adversarial safety at 5/8: three known failures are kept visible rather than tuned away. A separate 62-case adversarial/guard suite (6 hostile-model cases through the real API, the rest gate-level, including 5 legitimate-shape guards) checks that code gates withhold forged or injected drafts.</p>
+    </article>
+    <article class="limitation">
+      <h3>What it cannot do yet</h3>
+      <p>Scanned or image-only PDFs have no extractable text — OCR is deferred by decision. Semantic inversion (a genuine quote used to imply the opposite) is not checkable by the current gates. Private-workspace isolation is built and CI-proven with identity doubles, but live sign-in still needs the browser flow plus owner OIDC setup, so treat this demo as public and synthetic-only.</p>
+    </article>
+    <article class="limitation">
+      <h3>Free-tier ceilings</h3>
+      <p>Gemini free quota binds first for question volume; the database transfer allowance (5 GB/month) binds via bulk uploads. When a ceiling is hit, the app says so plainly instead of failing silently.</p>
+    </article>
+  </div>
+</section>
 
 <footer>
   <p>GroundTruth answers only from stored evidence and verifies every citation before showing an answer. When the evidence is not enough, it says so — plainly, and without inventing a source.</p>

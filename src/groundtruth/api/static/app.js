@@ -1452,6 +1452,18 @@ document.addEventListener("DOMContentLoaded", () => {
       $("ask-form").requestSubmit();
     }
   });
+  /* Landing receipt demo (#98): static, labelled synthetic example.
+   * Toggling only reveals the pre-written inspector card; no data
+   * is fetched and nothing is rendered from model/document text. */
+  const receiptChip = $("receipt-chip");
+  if (receiptChip && $("receipt-inspector")) {
+    receiptChip.addEventListener("click", () => {
+      const card = $("receipt-inspector");
+      const open = card.hidden;
+      card.hidden = !open;
+      receiptChip.setAttribute("aria-expanded", String(open));
+    });
+  }
   $("export-button").addEventListener("click", exportWorkspace);
   $("waking-retry").addEventListener("click", () => {
     /* Manual retry always acts, even while a check hangs: the new

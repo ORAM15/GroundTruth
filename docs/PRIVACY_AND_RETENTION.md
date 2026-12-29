@@ -50,11 +50,12 @@ Do not put the Google client secret anywhere: this flow never uses
 it. The owner completed that step on 2026-12-29 and live sign-in
 was proven end to end the same day (sign-in, private synthetic
 upload, cited answer, sign-out isolation; anonymous API shows only
-public documents). The Google consent screen is still in
-**Testing** status with the owner as sole test user; publishing it
-needs the homepage and privacy-policy URLs — the public `/privacy`
-page (issue #104) is the privacy-policy URL on the app domain, and
-its plain-language text is consistent with this document. A
+public documents). The Google consent screen was then published
+**In production** (External; homepage and the public `/privacy`
+page, issue #104, registered; basic scopes only), so any Google
+account can sign in. Immediate sign-out clearing was live
+re-proven the same day without a reload. The `/privacy` page's
+plain-language text is consistent with this document. A
 non-Google issuer keeps bearer-token verification but gets no
 browser flow.
 

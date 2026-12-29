@@ -1,5 +1,11 @@
 # Database Alternatives & Migration Plan — Issue #100
 
+> **Executed 2026-12-29:** the owner chose Prisma Postgres and the
+> live store switched the same day (smoke + injection proof passed;
+> Neon left untouched as rollback). This document is kept as the
+> audit history behind that decision; its "waiting for reset / no
+> switch made" framing describes the moment it was written.
+
 Date checked: **2026-12-29**. Sources are official vendor docs/pricing
 pages only, linked per claim. Anything not verified from an official
 source is flagged **unverified** — do not treat it as fact.

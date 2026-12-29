@@ -11,8 +11,9 @@ the desktop three-zone UI check in both themes, and Google sign-in
 with private-workspace isolation (private synthetic upload, cited
 answer; anonymous API shows only public documents). That session
 also found a sign-out defect — private content stayed on screen
-until reload — fixed in issue #104 and pending live re-proof after
-deploy; sign-out isolation itself was verified after reload. Remaining gates are listed at the end and
+until reload — fixed in issue #104, live re-proven without a
+reload, and the Google consent screen published In production.
+Remaining gates are listed at the end and
 marked as such wherever they matter. Re-check this dated status
 before reusing it.
 
@@ -141,23 +142,27 @@ Source: `docs/operations/PERF_COST_BUDGET.md`,
 
 - **Live-proven 2026-12-29 on Prisma Postgres:** synthetic smoke
   run (Phase 6), injection-bearing-document proof (Phase 2),
-  desktop three-zone UI in both themes (Phase 3), and Google
+  desktop three-zone UI in both themes (Phase 3), Google
   sign-in + private-workspace isolation (Phase 5; immediate
-  sign-out clearing fixed in #104, live re-proof pending deploy).
-  Still pending: the Phase 3 UI verdict on the owner's real phone.
-- **Google consent screen in Testing:** live sign-in works, but
-  only for approved test users (the owner is currently the sole
-  test user). Publishing the consent screen needs the homepage
-  and privacy-policy URLs — the public
-  `https://groundtruth-nf8i.onrender.com/privacy` page (issue
-  #104) provides the latter — and is not done yet. Until then,
-  everyone else gets the read-only synthetic demo: **do not upload
-  personal files to it.**
+  sign-out clearing fixed in #104 and live re-proven without a
+  reload), and the Prisma point-in-time-restore backup drill
+  (Phase 6; restored to a new drill database, production
+  untouched, drill copy deleted). Full evidence table:
+  `FINAL_VERIFICATION.md`. Still pending: the Phase 3 UI verdict
+  on the owner's real phone and the 5-user test.
+- **Google consent screen In production:** published 2026-12-29
+  (External, basic scopes only, homepage +
+  `https://groundtruth-nf8i.onrender.com/privacy` URLs registered), so any Google account can sign in to a private
+  workspace. Anonymous visitors get the read-only synthetic
+  demo: **do not upload personal files to it.**
 - **First audience chosen: students/researchers** (options +
   recommendation in `FIRST_AUDIENCE_AND_USER_TESTS.md`);
   **no real-user results exist yet** — the 5-user plan there is
   ready to run with synthetic documents, with no fabricated
   outcomes.
-- **Backup/restore and secrets rotation** are runbooks
+- **Backup/restore drilled live 2026-12-29** via Prisma
+  point-in-time recovery (free tier: 12-hour window, no daily
+  backups — a real ceiling, see `FINAL_VERIFICATION.md`).
+  Secrets rotation remains a runbook
   (`docs/operations/BACKUP_RESTORE_AND_SECRETS.md`), not yet
-  drilled live.
+  exercised.

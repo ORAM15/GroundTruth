@@ -59,8 +59,8 @@ def test_privacy_page_served_publicly_with_honest_content(client):
         "sessionStorage",
         "one-way hash",
         "does not display",
-        "Testing",
-        "only approved test users can sign in",
+        "In production",
+        "any Google account can sign in",
         "Prisma",
         "Gemini",
         "Only\n    passages retrieved for that question are sent",
@@ -125,11 +125,11 @@ def test_docs_no_longer_claim_neon_reset_or_pending_signin():
         assert "currently suspended" not in text
     assert "Prisma Postgres" in limitations
     assert "Live-proven 2026-12-29" in limitations
-    assert "consent screen in Testing" in limitations
+    assert "consent screen In production" in limitations
     assert "students/researchers" in limitations
     assert "First audience undecided" not in limitations
     assert "Prisma" in readme and "/privacy" in readme
-    assert "/privacy" in privacy and "Testing" in privacy
+    assert "/privacy" in privacy and "In production" in privacy
     assert "issue #104" in privacy
 
 

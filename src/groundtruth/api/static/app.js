@@ -51,6 +51,12 @@ function setTheme(theme) {
 
 function toggleTheme() {
   setTheme(currentTheme() === "light" ? "dark" : "light");
+  /* Issue #102: the Google button is an iframe with its own theme;
+   * re-render it so it matches the page theme just chosen. */
+  if (typeof renderAuthArea === "function" && googleSignInConfig()) {
+    gisClientId = null;
+    renderAuthArea();
+  }
 }
 
 /* Follow live OS theme flips only while the user has made no saved
@@ -499,42 +505,357 @@ function renderDocuments(documents) {
 
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-/* Issue #94: workspace/auth state. The ID token (when a
- * provider integration has stored one) is attached to API calls;
- * with no token the UI is the public demo and shows no fake login.
- * The badge text comes from /api/v1/workspaces, never assumed. */
-function authHeaders() {
+/* Issues #94 + #102: workspace/auth state and browser sign-in.
+ *
+ * The server is the only authority: /api/v1/workspaces says whether
+ * sign-in is configured, whether this browser is authenticated, and
+ * (only for a fully configured Google issuer) the public client id
+ * for Google Identity Services. Unconfigured deployments render no
+ * login control at all and behave exactly as the legacy demo.
+ *
+ * The ID token lives in sessionStorage (tab-scoped, gone when the
+ * tab closes) and is attached to API calls as a bearer token. Its
+ * contents are never rendered — no email, no name, no claims; the
+ * signed-in state is a neutral "Signed in" line plus the
+ * server-driven workspace badge. The one claim read locally is
+ * `exp`, only to clear an expired token promptly; the server still
+ * verifies signature/issuer/audience/expiry on every call, and a
+ * 401 clears the token and falls back to the read-only demo with an
+ * honest message — never a fake signed-in state. */
+const ID_TOKEN_STORAGE_KEY = "gt-id-token";
+const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
+
+function storedIdToken() {
   try {
-    const token = window.sessionStorage.getItem("gt-id-token");
-    return token ? { Authorization: "Bearer " + token } : {};
+    return window.sessionStorage.getItem(ID_TOKEN_STORAGE_KEY);
   } catch (e) {
-    return {};
+    return null;
   }
 }
 
-let workspaceState = { auth_configured: false, authenticated: false };
+function storeIdToken(token) {
+  try {
+    window.sessionStorage.setItem(ID_TOKEN_STORAGE_KEY, token);
+  } catch (e) {
+    /* Storage unavailable: the token still applies to this call
+     * chain via refreshWorkspace's server check failing honestly. */
+  }
+}
+
+function clearIdToken() {
+  try {
+    window.sessionStorage.removeItem(ID_TOKEN_STORAGE_KEY);
+  } catch (e) {}
+}
+
+function authHeaders() {
+  const token = storedIdToken();
+  return token ? { Authorization: "Bearer " + token } : {};
+}
+
+let workspaceState = {
+  auth_configured: false,
+  auth_misconfigured: false,
+  authenticated: false,
+  sign_in: null,
+};
+/* One honest status line that survives a workspace refresh (expired
+ * token, signed out, sign-in rejected) until the next auth change. */
+let authNotice = "";
+let gisLoadPromise = null;
+let gisClientId = null;
+let gisInitializedClientId = null;
+let tokenExpiryTimer = null;
+/* Refresh generation guard (same pattern as the waking retry): a
+ * workspace refresh that resolves after a newer one started — e.g.
+ * an in-flight check landing after sign-out — must not resurrect a
+ * stale signed-in UI. */
+let workspaceRefreshGeneration = 0;
+let transientAuthNotice = false;
+
+function tokenExpiryMs(token) {
+  /* Local expiry hint only — never trusted for identity. Returns
+   * null for anything that is not a JWT-shaped string with a
+   * numeric exp; the server remains the verifier. */
+  try {
+    const parts = String(token).split(".");
+    if (parts.length !== 3) return null;
+    const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = payload + "=".repeat((4 - (payload.length % 4)) % 4);
+    const claims = JSON.parse(window.atob(padded));
+    return typeof claims.exp === "number" ? claims.exp * 1000 : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function scheduleTokenExpiry() {
+  if (tokenExpiryTimer !== null) {
+    window.clearTimeout(tokenExpiryTimer);
+    tokenExpiryTimer = null;
+  }
+  const token = storedIdToken();
+  if (!token) return;
+  const expiry = tokenExpiryMs(token);
+  if (expiry === null) return;
+  const delay = expiry - Date.now();
+  if (delay <= 0) {
+    handleExpiredToken();
+    return;
+  }
+  tokenExpiryTimer = window.setTimeout(
+    handleExpiredToken,
+    Math.min(delay, 2147483647)
+  );
+}
+
+function clearPrivateOnScreenContent() {
+  /* Sign-out/expiry/account switch: answers, citations, and the
+   * inspector quote can contain private evidence — none of it may
+   * stay on screen for the next person at this browser. */
+  selectedDocuments.clear();
+  renderScopeBar();
+  const thread = $("conversation-thread");
+  if (thread) clearChildren(thread);
+  const empty = $("conversation-empty");
+  if (empty) empty.hidden = false;
+  if (typeof resetInspector === "function") resetInspector();
+}
+
+async function handleExpiredToken() {
+  const token = storedIdToken();
+  if (!token) return;
+  /* Re-check on fire: the timer delay is capped, and a token that
+   * is still valid must be rescheduled, not cleared. */
+  const expiry = tokenExpiryMs(token);
+  if (expiry !== null && expiry > Date.now()) {
+    scheduleTokenExpiry();
+    return;
+  }
+  clearIdToken();
+  authNotice =
+    "Your sign-in expired — you are back on the read-only public " +
+    "demo. Sign in again to use your private workspace.";
+  transientAuthNotice = false;
+  clearPrivateOnScreenContent();
+  await refreshWorkspace();
+  refreshDocuments();
+}
+
+function googleSignInConfig() {
+  const signIn = workspaceState.sign_in;
+  if (
+    signIn &&
+    signIn.provider === "google" &&
+    typeof signIn.client_id === "string" &&
+    signIn.client_id
+  ) {
+    return signIn;
+  }
+  return null;
+}
+
+function renderAuthArea() {
+  const area = $("auth-area");
+  if (!area) return;
+  const buttonBox = $("google-signin-button");
+  const status = $("auth-status");
+  const signOut = $("sign-out-button");
+  const signIn = googleSignInConfig();
+  if (workspaceState.authenticated) {
+    area.hidden = false;
+    buttonBox.hidden = true;
+    signOut.hidden = false;
+    status.textContent =
+      authNotice || "Signed in — uploads go to your private workspace.";
+    return;
+  }
+  signOut.hidden = true;
+  if (signIn) {
+    area.hidden = false;
+    buttonBox.hidden = false;
+    status.textContent =
+      authNotice || "Read-only demo — sign in to upload privately.";
+    ensureGoogleButton(signIn);
+    return;
+  }
+  buttonBox.hidden = true;
+  const message =
+    authNotice ||
+    (workspaceState.auth_misconfigured
+      ? "Sign-in is misconfigured on this deployment — the demo is read-only."
+      : workspaceState.auth_configured
+        ? "Sign-in is configured, but browser sign-in is not available " +
+          "on this deployment — the demo is read-only."
+        : "");
+  status.textContent = message;
+  area.hidden = !message;
+}
+
+function loadGoogleIdentityScript() {
+  if (window.google && window.google.accounts && window.google.accounts.id) {
+    return Promise.resolve();
+  }
+  if (!gisLoadPromise) {
+    gisLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = GIS_SCRIPT_URL;
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        gisLoadPromise = null;
+        reject(new Error("Google sign-in script failed to load"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return gisLoadPromise;
+}
+
+async function ensureGoogleButton(signIn) {
+  const buttonBox = $("google-signin-button");
+  if (!buttonBox) return;
+  if (gisClientId === signIn.client_id && buttonBox.childElementCount > 0) {
+    return;
+  }
+  try {
+    await loadGoogleIdentityScript();
+  } catch (e) {
+    if (!workspaceState.authenticated) {
+      $("auth-status").textContent =
+        "Could not load Google sign-in — check your connection and " +
+        "reload. The demo remains read-only.";
+    }
+    return;
+  }
+  if (
+    !window.google ||
+    !window.google.accounts ||
+    !window.google.accounts.id ||
+    workspaceState.authenticated
+  ) {
+    return;
+  }
+  if (gisInitializedClientId !== signIn.client_id) {
+    window.google.accounts.id.initialize({
+      client_id: signIn.client_id,
+      callback: handleGoogleCredential,
+      auto_select: false,
+    });
+    gisInitializedClientId = signIn.client_id;
+  }
+  clearChildren(buttonBox);
+  window.google.accounts.id.renderButton(buttonBox, {
+    type: "standard",
+    theme: currentTheme() === "light" ? "outline" : "filled_black",
+    size: "large",
+    text: "signin_with",
+    shape: "pill",
+  });
+  gisClientId = signIn.client_id;
+}
+
+async function handleGoogleCredential(response) {
+  const credential =
+    response && typeof response.credential === "string"
+      ? response.credential
+      : "";
+  if (!credential) {
+    authNotice =
+      "Google sign-in did not return a credential — you are still " +
+      "on the read-only public demo.";
+    renderAuthArea();
+    return;
+  }
+  storeIdToken(credential);
+  if (storedIdToken() !== credential) {
+    authNotice =
+      "Sign-in could not be kept because browser storage is " +
+      "unavailable — you are still on the read-only public demo.";
+    renderAuthArea();
+    return;
+  }
+  authNotice = "";
+  await refreshWorkspace();
+  if (workspaceState.authenticated) {
+    selectedDocuments.clear();
+    renderScopeBar();
+    refreshDocuments();
+  }
+  /* If the server rejected the token, refreshWorkspace's 401 path
+   * has already cleared it and set the honest notice. */
+}
+
+async function signOut() {
+  clearIdToken();
+  if (tokenExpiryTimer !== null) {
+    window.clearTimeout(tokenExpiryTimer);
+    tokenExpiryTimer = null;
+  }
+  try {
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      window.google.accounts.id.disableAutoSelect();
+    }
+  } catch (e) {}
+  authNotice = "Signed out — you are viewing the read-only public demo.";
+  transientAuthNotice = false;
+  clearPrivateOnScreenContent();
+  await refreshWorkspace();
+  refreshDocuments();
+}
 
 async function refreshWorkspace() {
   const badge = $("workspace-badge");
+  const generation = ++workspaceRefreshGeneration;
+  const sentToken = storedIdToken();
   try {
     const response = await fetch("/api/v1/workspaces", { headers: authHeaders() });
+    if (generation !== workspaceRefreshGeneration) return;
     if (response.status === 401) {
       /* Expired/invalid token: clear it so the UI recovers as
-       * anonymous instead of attaching a dead token forever. */
-      try { window.sessionStorage.removeItem("gt-id-token"); } catch (e) {}
+       * anonymous instead of attaching a dead token forever, and
+       * say so plainly instead of silently changing state. Only
+       * clear the token this request actually sent — a stale 401
+       * must never clear a fresh sign-in that landed meanwhile. */
+      if (sentToken && storedIdToken() === sentToken) {
+        clearIdToken();
+        authNotice =
+          "Your sign-in expired or was not accepted — you are back on " +
+          "the read-only public demo. Sign in again to use your " +
+          "private workspace.";
+        transientAuthNotice = false;
+        clearPrivateOnScreenContent();
+      }
       const retry = await fetch("/api/v1/workspaces");
+      if (generation !== workspaceRefreshGeneration) return;
       if (!retry.ok) throw new Error("workspace check failed");
       workspaceState = await retry.json();
-      badge.textContent = workspaceState.auth_configured
-        ? "Public demo (read-only)"
-        : "Public demo";
-      $("export-button").hidden = true;
-      return;
+      if (!workspaceState.auth_configured && authNotice) {
+        authNotice =
+          "Your saved sign-in is no longer accepted on this " +
+          "deployment — you are on the public demo.";
+      }
+    } else if (!response.ok) {
+      throw new Error("workspace check failed");
+    } else {
+      workspaceState = await response.json();
+      if (transientAuthNotice) {
+        authNotice = "";
+        transientAuthNotice = false;
+      }
     }
-    if (!response.ok) throw new Error("workspace check failed");
-    workspaceState = await response.json();
   } catch (e) {
-    workspaceState = { auth_configured: false, authenticated: false };
+    if (generation !== workspaceRefreshGeneration) return;
+    /* A failed check (provider 503, network drop) must not assert
+     * "unconfigured legacy demo" on a configured deployment or
+     * strand a stored token with no sign-out. Keep the last-known
+     * state and say the check failed; nothing was changed. */
+    if (storedIdToken() || workspaceState.auth_configured) {
+      authNotice =
+        "Could not check your sign-in state just now — reload to " +
+        "retry. Nothing was changed.";
+      transientAuthNotice = true;
+    }
   }
   badge.textContent = workspaceState.authenticated
     ? "Private workspace + public demo"
@@ -542,6 +863,8 @@ async function refreshWorkspace() {
       ? "Public demo (read-only)"
       : "Public demo";
   $("export-button").hidden = !workspaceState.authenticated;
+  renderAuthArea();
+  scheduleTokenExpiry();
 }
 
 async function exportWorkspace() {
@@ -580,7 +903,27 @@ async function refreshDocuments() {
   let lastError = null;
   for (let attempt = 1; attempt <= DOCUMENTS_FETCH_ATTEMPTS; attempt++) {
     try {
+      const sentToken = storedIdToken();
       const response = await fetch("/api/v1/documents", { headers: authHeaders() });
+      if (
+        response.status === 401 &&
+        sentToken &&
+        storedIdToken() === sentToken
+      ) {
+        /* Issue #102: an expired/rejected token must not strand the
+         * library in a failed state (this races the workspace check
+         * on first load). Clear it, surface the honest notice via
+         * the workspace refresh, and retry as the read-only demo. */
+        clearIdToken();
+        authNotice =
+          "Your sign-in expired or was not accepted — you are back " +
+          "on the read-only public demo. Sign in again to use your " +
+          "private workspace.";
+        transientAuthNotice = false;
+        clearPrivateOnScreenContent();
+        refreshWorkspace();
+        continue;
+      }
       if (!response.ok) throw new Error(await readErrorDetail(response));
       renderDocuments(await response.json());
       return;
@@ -1465,6 +1808,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
   $("export-button").addEventListener("click", exportWorkspace);
+  $("sign-out-button").addEventListener("click", signOut);
   $("waking-retry").addEventListener("click", () => {
     /* Manual retry always acts, even while a check hangs: the new
      * check supersedes the in-flight one via the generation counter. */

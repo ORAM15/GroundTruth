@@ -35,6 +35,7 @@ from groundtruth.api.auth import (
     check_query_rate,
     check_write_rate,
     configured_verifier,
+    public_sign_in_config,
 )
 from groundtruth.api.observability import (
     CountingEmbeddingProvider,
@@ -170,13 +171,54 @@ class _UploadSizeLimitMiddleware:
 app.add_middleware(_UploadSizeLimitMiddleware)
 
 
+# Content-Security-Policy (issue #102). The page is same-origin
+# vanilla JS/CSS; the only third-party origin ever needed is Google
+# Identity Services, and only when sign-in is configured (the UI
+# loads it lazily — see app.js). The GIS allowances are exactly the
+# ones Google documents for the button: the client script, the
+# button/prompt iframes and server endpoints under /gsi/, and the
+# GIS stylesheet. The sha256 source is the inline theme-before-paint
+# script in index.html (no 'unsafe-inline' for scripts; a test
+# recomputes the hash so editing that script forces a conscious
+# policy update). Everything else stays 'self'/'none': document text
+# is untrusted and rendered via textContent only, and this header is
+# the browser-level backstop if that rule ever slips.
+_CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' "
+    "'sha256-vxew+9yVvaZAQuHE7j/kVbAi6WNsddCq095C3JvjJ74=' "
+    "https://accounts.google.com/gsi/client; "
+    "style-src 'self' https://accounts.google.com/gsi/style; "
+    "img-src 'self' data:; "
+    "connect-src 'self' https://accounts.google.com/gsi/; "
+    "frame-src https://accounts.google.com/gsi/; "
+    "font-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
 @app.middleware("http")
-async def _no_store_api(request: Request, call_next):
+async def _security_headers(request: Request, call_next):
     """API responses may carry private workspace data: never let a
-    shared cache store them (issue #94)."""
+    shared cache store them (issue #94). Every response also carries
+    the CSP above plus framing/sniffing/referrer hardening; COOP
+    ``same-origin-allow-popups`` is what Google documents so the
+    sign-in popup can talk back to this page when FedCM is off."""
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    # FastAPI's Swagger/ReDoc pages load their own CDN assets; the
+    # policy above is for our page, so those two paths are exempt
+    # rather than silently broken. Everything else gets the CSP.
+    if request.url.path not in ("/docs", "/redoc"):
+        response.headers["Content-Security-Policy"] = _CONTENT_SECURITY_POLICY
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
     return response
 
 logger = logging.getLogger(__name__)
@@ -620,7 +662,11 @@ def workspaces(
 ) -> dict[str, Any]:
     """Workspace/auth state for the UI. Honest affordances only:
     ``auth_configured`` tells the UI whether sign-in exists at all;
-    no fake login is offered when it does not."""
+    ``sign_in`` carries the public browser sign-in config (provider,
+    issuer, client id — public identifiers, never a secret) only
+    when a Google issuer is fully configured AND a verifier will
+    actually check the resulting token (issue #102). No fake login
+    is offered when it does not."""
     items = [
         {
             "workspace_id": PUBLIC_WORKSPACE_ID,
@@ -642,6 +688,7 @@ def workspaces(
         "auth_configured": verifier is not None or auth_misconfigured(),
         "auth_misconfigured": auth_misconfigured(),
         "authenticated": principal.authenticated,
+        "sign_in": public_sign_in_config() if verifier is not None else None,
         "workspaces": items,
     }
 

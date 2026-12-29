@@ -190,6 +190,35 @@ h1 { margin: 0; font-size: 1.7rem; line-height: 1.1; }
   flex-wrap: wrap;
 }
 
+/* Browser sign-in (#102): only unhidden when the server reports a
+   configured Google sign-in. The button itself is Google's iframe;
+   we only lay out its container, the neutral status line, and our
+   sign-out button. */
+.auth-area {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.auth-area[hidden] { display: none; }
+
+.google-signin-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.google-signin-button[hidden] { display: none; }
+
+.auth-status {
+  color: var(--muted);
+  font-size: 0.875rem;
+  max-width: 22rem;
+}
+
+.auth-status:empty { display: none; }
+
 .library-count {
   background: var(--scope-pill-bg);
   border: 1px solid var(--verified-line);

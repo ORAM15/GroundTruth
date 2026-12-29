@@ -132,13 +132,17 @@ Source: `docs/operations/PERF_COST_BUDGET.md`,
   this landing's live rendering all wait
   for the transfer allowance reset. Local/CI proof and
   mock-data screenshots are what exists today.
-- **Live sign-in not yet usable:** accounts/collections/isolation
-  are built and CI-proven with identity doubles (issue #94), but
-  the browser sign-in flow is not built, and live sign-in also
-  needs the owner to create a free OIDC client (with redirect-URI
-  registration) and set `GT_OIDC_ISSUER` / `GT_OIDC_AUDIENCE` on
-  Render (`docs/PRIVACY_AND_RETENTION.md`). Until then the demo is
-  public and synthetic-only: **do not upload personal files.**
+- **Live sign-in built, not yet proven live:** accounts/isolation
+  (issue #94) and the Google Identity Services browser sign-in flow
+  (issue #102) are built and CI-proven with identity doubles, but
+  live sign-in still needs the owner to create a free Google OAuth
+  web client (Authorized JavaScript origin
+  `https://groundtruth-nf8i.onrender.com`, no redirect URI, no
+  client secret) and set `GT_OIDC_ISSUER` /
+  `GT_OIDC_AUDIENCE` on Render (`docs/PRIVACY_AND_RETENTION.md`),
+  then prove sign-in, private upload, isolation, and sign-out on
+  the live deployment. Until then the demo is public and
+  synthetic-only: **do not upload personal files.**
 - **First audience undecided** (options + recommendation in
   `FIRST_AUDIENCE_AND_USER_TESTS.md`); **no real-user results
   exist yet** — the 5-user plan there is ready to run after reset,

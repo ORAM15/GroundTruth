@@ -26,6 +26,14 @@ via OIDC discovery conventions used by major providers; set it
 explicitly if the provider differs). Tests inject a local double via
 the ``get_identity_verifier`` dependency. No secrets live in code:
 issuer/audience are public identifiers, keys come from the provider.
+
+Browser sign-in (issue #102, Phase 5b): when the configured issuer is
+Google, :func:`public_sign_in_config` hands the UI the public client
+id so it can load Google Identity Services and receive an ID token in
+a JavaScript callback — no client secret, no redirect endpoint. Any
+other issuer keeps bearer verification but gets no browser flow, and
+an unconfigured or half-configured deployment exposes no sign-in
+config at all (never a fake login button).
 """
 
 from __future__ import annotations
@@ -38,6 +46,8 @@ from collections import deque
 from dataclasses import dataclass
 
 PUBLIC_WORKSPACE_ID = "public-demo"
+
+GOOGLE_ISSUER = "https://accounts.google.com"
 
 
 class AuthUnavailable(Exception):
@@ -108,7 +118,17 @@ class OIDCVerifier:
     ALGORITHMS = ("RS256", "ES256")
 
     def __init__(self, issuer: str, audience: str, jwks_url: str | None = None):
-        self.issuer = issuer.rstrip("/")
+        normalized = issuer.strip().rstrip("/")
+        # Google documents its issuer both with and without the
+        # scheme. Normalize the bare form once, here, so discovery
+        # URL, accepted issuers, browser sign-in config, and the
+        # workspace hash all agree — otherwise a scheme-less config
+        # would render a sign-in button whose tokens can never
+        # verify (discovery URL has no scheme, real GIS tokens carry
+        # the https issuer). Review finding on issue #102.
+        if normalized == GOOGLE_ISSUER.removeprefix("https://"):
+            normalized = GOOGLE_ISSUER
+        self.issuer = normalized
         self.audience = audience
         self.jwks_url = jwks_url
         self._jwk_client = None
@@ -246,6 +266,34 @@ def auth_misconfigured() -> bool:
 
 def auth_configured() -> bool:
     return configured_verifier() is not None or auth_misconfigured()
+
+
+def public_sign_in_config() -> dict[str, str] | None:
+    """Public browser sign-in config for the UI, or ``None``.
+
+    Only a fully configured Google issuer gets a browser flow: the UI
+    loads Google Identity Services with ``client_id`` (the configured
+    audience — a public identifier, not a secret) and receives an ID
+    token whose ``iss``/``aud`` the verifier above already checks.
+    Unconfigured, half-configured (fail closed, see
+    :func:`auth_misconfigured`), or non-Google deployments return
+    ``None`` so the UI renders no login control it cannot honour.
+    Google documents the issuer both with and without the scheme;
+    both forms map to the same config (and, via the verifier, the
+    same private workspace)."""
+    if auth_misconfigured():
+        return None
+    issuer = os.getenv("GT_OIDC_ISSUER", "").strip().rstrip("/")
+    audience = os.getenv("GT_OIDC_AUDIENCE", "").strip()
+    if not issuer or not audience:
+        return None
+    if issuer not in (GOOGLE_ISSUER, GOOGLE_ISSUER.removeprefix("https://")):
+        return None
+    return {
+        "provider": "google",
+        "issuer": GOOGLE_ISSUER,
+        "client_id": audience,
+    }
 
 
 # --- Write-path rate limiting (issue #94) ---------------------------

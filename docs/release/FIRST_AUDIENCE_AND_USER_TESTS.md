@@ -1,10 +1,12 @@
 # First Audience Options + 5-User Test Plan (Phase 7a, issue #98)
 
-Status: **options analysis for the owner to decide — nothing is
-picked silently, nobody has been recruited, and no user results
-exist.** The test plan is ready to run after the Neon transfer
-reset and a green smoke test. Do not fabricate outcomes; record
-real ones in a dated addendum.
+Status: **first audience locked by the owner on 2026-12-29:
+students/researchers (option A).** Nobody has been recruited yet
+and no user results exist. The store now runs on Prisma Postgres,
+smoke/injection/sign-in live proofs passed 2026-12-29, and the
+Google consent screen is In production — the test plan below is
+ready to run. Do not fabricate outcomes; record real ones in a
+dated addendum.
 
 ## What the product is good at today (evidence-bounded)
 
@@ -12,7 +14,7 @@ Controlled, text-extractable PDF collections where a wrong answer
 costs more than no answer: cited claims, honest declines, scope
 control, broad overviews with coverage notes. Weak fits today:
 scanned corpora (no OCR), private/sensitive documents on the
-public demo (sign-in live step pending), huge libraries (ranking
+public demo (use a signed-in private workspace instead), huge libraries (ranking
 compute is O(corpus) per query), and latency-sensitive use
 (free-tier cold starts; median ~14 s observed in the #84 live
 run, an operational observation, not a benchmark).
@@ -25,16 +27,17 @@ run, an operational observation, not a benchmark).
 - Why it fits: narrow, controlled, text PDFs; citation checking
   maps to study/viva preparation; the owner can recruit peers.
 - Risks: paraphrase-heavy questions stress the gate; personal
-  documents require live sign-in before any real use.
-- First proof: 5 peers, synthetic PDFs only, tasks below.
+  documents require sign-in (live-proven 2026-12-29).
+- First proof: 5 peers, synthetic PDFs only, tasks below. **Chosen.**
 
 ### B. Small-team internal docs (policies, SOPs, handbooks)
 
-- Corpus: a team's controlled policy/handbook set.
+- Corpus: a team's controlled policy/handbook set. Not chosen first.
 - Why it fits: "what does the policy say about X" is exactly the
   broad-question shape; declines prevent invented policy.
-- Risks: real teams need accounts, access control proof live, and
-  an owner for corpus freshness — beyond demo scope today.
+- Risks: real teams need an owner for corpus freshness and
+  team-level access controls beyond per-user workspaces — beyond
+  demo scope today (live sign-in/isolation is proven).
 - First proof: one friendly team, public-safe documents only.
 
 ### C. Solo builders / portfolio reviewers (demo-first)
@@ -49,29 +52,26 @@ run, an operational observation, not a benchmark).
 ### D. Regulated/contract review
 
 - Explicitly **not recommended now**: semantic-inversion limits,
-  no live sign-in proof, no entailment checking. Claiming this
+  no entailment checking (live sign-in is now proven). Claiming this
   audience would outrun the evidence.
 
-## Recommendation (owner decides)
+## Decision (owner, 2026-12-29)
 
-**A, with C as the immediate fallback while sign-in is pending.**
-A matches the corpus shape
-the measurements actually cover, and recruits the owner can reach.
-Run C's demo script now (locally until reset); run A's 5-user test
-only after reset + smoke green, and with synthetic documents
-only until live sign-in is proven — the public demo is
-world-readable, so no real course or personal PDFs.
-B becomes credible after the OIDC owner step and a live isolation
-proof. D stays out until entailment checking exists.
+**A — students/researchers — is the first audience.** It matches
+the corpus shape the measurements actually cover, and recruits the
+owner can reach. C (demo-first) remains the fallback presentation
+mode. B is credible later now that live sign-in/isolation is
+proven. D stays out until entailment checking exists.
 
-Owner decision needed: pick A/B/C (or a variant) and the corpus
-for the first test. Record the choice here with a date.
+## 5-user task-based test plan (ready to run)
 
-## 5-user task-based test plan (ready post-reset)
-
-Preconditions: Neon reset, smoke test green
-(`docs/operations/POST_DEPLOY_SMOKE.md`), synthetic documents
-seeded, consent to observe + take notes, no personal files.
+Preconditions: smoke test green
+(`docs/operations/POST_DEPLOY_SMOKE.md` — note its OIDC
+precondition), synthetic documents seeded, each participant signs
+in with their own Google account (consent screen In production)
+or uses the read-only demo for read tasks, consent to observe +
+take notes, no personal files — synthetic PDFs only for this
+first run, even in private workspaces.
 Session ≈20 minutes per user, think-aloud, no coaching except
 after a task is abandoned. Record per task: success/fail, time,
 misclicks, verbatim confusion quotes.

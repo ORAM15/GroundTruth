@@ -1,17 +1,20 @@
 # GroundTruth — Portfolio Pack (Phase 7a, issue #98)
 
-Draft, 2026-12-29, prepared locally while the Neon store is
-suspended. Every claim below traces to a merged PR, a committed
-report, or a recorded live proof; live-gated items are marked
-**pending reset** and are not claimed as done. This pack supersedes
+Updated 2026-12-29 after the live proof day (Prisma switch,
+smoke, injection, desktop UI, Google sign-in/isolation, PITR
+drill). Every claim below traces to a merged PR, a committed
+report, or a recorded live proof; the two remaining gates
+(owner's real-phone UI verdict, 5-user test) are marked pending
+and are not claimed as done. Evidence table:
+`FINAL_VERIFICATION.md`. This pack supersedes
 the numbers in `docs/portfolio/GT7_PORTFOLIO_PACK.md` (kept as
 history; its production-debugging story GT-8…GT-11 still stands).
 
-**Live demo:** https://groundtruth-nf8i.onrender.com — public,
-synthetic documents only, no personal files. Free-tier honesty:
-first visit after idle can take up to ~1 minute to wake, and the
-document store is currently suspended until its monthly transfer
-allowance resets (the app says so plainly instead of crashing).
+**Live demo:** https://groundtruth-nf8i.onrender.com — public
+synthetic demo (read-only anonymously; sign in with Google for a
+private workspace). Free-tier honesty: first visit after idle
+can take up to ~1 minute to wake, and the app says so plainly
+instead of crashing.
 
 ## Problem
 
@@ -30,7 +33,8 @@ people ask (specific, broad, topic-less); no silent failures.
 
 ## Architecture
 
-One modular FastAPI app, Postgres + pgvector on Neon, Gemini free
+One modular FastAPI app, Postgres + pgvector on Prisma Postgres
+(switched live from Neon 2026-12-29), Gemini free
 tier, one-page vanilla-JS UI (dual theme, serif display type),
 Render free tier. No LangChain, no microservices, no rewrite.
 
@@ -49,9 +53,10 @@ background worker embeds resumable slices under one process-wide
 quota pacer; restart leaves an honestly interrupted, retryable job
 (#82). Scope selection, structured declines/partials, and broad
 labelled sections compose on the same trust gates (#69–#71).
-Accounts/collections with SQL-enforced isolation are built and
-CI-proven with identity doubles (#94); live sign-in still needs
-the browser flow plus owner OIDC setup — not yet usable. Per-query
+Accounts/collections with SQL-enforced isolation (#94) plus the
+Google Identity Services browser flow (#102) are live-proven:
+sign-in, private synthetic upload + cited answer, sign-out
+isolation, consent screen In production (2026-12-29). Per-query
 observability logs are allowlist-only — no question/document text,
 document/question ids, scores, or secrets (#92).
 
@@ -94,12 +99,15 @@ trace only to it are marked †.
 | 2b | Jobs survive restart (#82) | #83 | 338 | 600-chunk paced ingest → late-page cited answer † |
 | 2c | Adversarial + live calibration (#84) | #85 | 408 | 88-query live run (see Limitations) |
 | — | Honest 503 hotfix (#86) | #87 | 413 | Store-down 503 confirmed live |
-| 2d | Neon transfer audit/fix (#88) | #89 | 425 | **Pending reset** (store suspended) |
-| 3a | Three-zone UI + inspector (#90) | #91 | 437 | Screenshots approved by owner †; live **pending reset** |
-| 4a | Golden expansion + CI gate + observability (#92) | #93 | 447 | Local/CI; live spot-check **pending reset** |
-| 5a | Accounts/collections/isolation (#94) | #95 | 462 | Local/CI; live sign-in **not yet usable** |
-| 6a | Production verification pack (#96) | #97 | 479 | Local/CI; smoke run **pending reset** |
-| 7a | Release pack: landing/limitations/portfolio (#98) | this PR | 487 | Screenshots for owner; live **pending reset** |
+| 2d | Neon transfer audit/fix (#88) | #89 | 425 | Live-verified on Prisma store 2026-12-29 (smoke + injection; 55/200k ops) |
+| 3a | Three-zone UI + inspector (#90) | #91 | 437 | Owner-approved look †; live desktop both themes 2026-12-29; phone verdict pending |
+| 4a | Golden expansion + CI gate + observability (#92) | #93 | 447 | Local/CI gate; live behaviour spot-checked via smoke/injection/UI proofs 2026-12-29 |
+| 5a | Accounts/collections/isolation (#94) | #95 | 462 | Local/CI, then live-proven via 5b |
+| 5b | Browser sign-in flow, Google Identity Services (#102) | #103 | 514 | Live sign-in + private upload/cited answer + isolation 2026-12-29 |
+| 5c | Immediate sign-out clearing + /privacy (#104) | #105 | 520 | Live sign-out re-proof without reload; consent In production |
+| 6a | Production verification pack (#96) | #97 | 479 | Smoke all-7 PASS on Prisma store; PITR backup drill PASS 2026-12-29 |
+| 7a | Release pack: landing/limitations/portfolio (#98) | #99 | 487 | Owner-approved, audience students/researchers; landing live |
+| 7b | Final verification + stale-status cleanup (#106) | this PR | 523 | Evidence report; phone verdict + 5-user test remain |
 
 Measured headlines (method + limits in `LIMITATIONS.md`): live
 Gemini 24/24 answerable with key fact, 40/40 negatives abstained
@@ -129,9 +137,9 @@ regression tests.
 
 ## Demo script
 
-Precondition: Neon reset done and smoke test green
-(`docs/operations/POST_DEPLOY_SMOKE.md`); synthetic documents only.
-Until then, run the script against a local instance and say so.
+Precondition: smoke test green
+(`docs/operations/POST_DEPLOY_SMOKE.md`); synthetic documents only
+on the public demo.
 
 ### 2-minute version
 
@@ -157,7 +165,7 @@ Until then, run the script against a local instance and say so.
    limits stated; doubles adversarial 5/8 kept visible; transfer
    audit story (40–60 MB → 5–50 KB per search).
 6. **Boundaries (60 s).** Public synthetic demo, free-tier
-   ceilings, OCR deferred, live sign-in not yet usable, semantic
+   ceilings, OCR deferred, phone verdict + 5-user test pending, semantic
    inversion not yet checkable. End on the limitations page.
 
 ## Resume bullets (verified claims only)
@@ -176,16 +184,17 @@ Until then, run the script against a local instance and say so.
   the full corpus, estimated ≈40–60 MB) and cut estimated
   per-search transfer to ≈5–50 KB by moving scope filtering and
   dense ranking into SQL/pgvector with bounded fetches (guarded
-  by regression tests; live verification pending store reset).
+  by regression tests; live-verified on the Prisma store).
 - Shipped resumable, quota-paced async ingestion (600-chunk
   document ingested live in paced slices to a late-page cited
   answer †), scope-isolated multi-document search, broad-question
   labelled sections with coverage notes, and a dual-theme
   three-zone UI with an evidence inspector.
-- Maintained a 487-test suite (at this pack) with a CI evaluation
+- Maintained a 523-test suite with a CI evaluation
   regression gate over a 45-case golden set and a 62-case
   adversarial/guard suite; known failures (adversarial 5/8 on
   doubles) published, not hidden.
 
-Do not add: production accuracy, real-user counts, latency
-benchmarks, or sign-in/live claims marked pending above.
+Do not add: production accuracy, real-user counts, or latency
+benchmarks — none exist yet. Phone UI verdict and 5-user results
+stay pending until they actually happen.

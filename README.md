@@ -11,8 +11,9 @@ evidence table in `docs/release/PORTFOLIO_PACK.md`); Phase 7a
 release pack (issue #98) adds the landing receipt demo and honest
 limitations. First audience: students/researchers.
 Measured results: `docs/release/LIMITATIONS.md` (method, sample
-sizes, doubles vs live kept separate). First-audience options and
-the 5-user test plan: `docs/release/FIRST_AUDIENCE_AND_USER_TESTS.md`.
+sizes, doubles vs live kept separate). Final verification report:
+`docs/release/FINAL_VERIFICATION.md`. First audience and the
+5-user test plan: `docs/release/FIRST_AUDIENCE_AND_USER_TESTS.md`.
 The older `docs/portfolio/GT7_PORTFOLIO_PACK.md` is kept as history
 (production-debugging story GT-8…GT-11); its numbers are superseded.
 
@@ -21,12 +22,14 @@ Postgres (free tier, Singapore; switched live 2026-12-29 after the
 Neon store's monthly transfer allowance was exhausted — Neon left
 untouched as rollback) + Gemini free tier. Live-proven 2026-12-29:
 synthetic smoke script (all 7 checks), injection proof, desktop
-three-zone UI in both themes, and Google sign-in with
-private-workspace isolation. The Google consent screen is still in
-Testing (owner is the sole test user); the public privacy policy
-is at `/privacy` on the app domain. Remaining gates (phone UI
-verdict, backup drill, 5-user test, consent publishing) are marked
-pending in the release docs, not claimed as done.
+three-zone UI in both themes, Google sign-in with
+private-workspace isolation (consent screen In production — any
+Google account can sign in; public privacy policy at `/privacy`),
+immediate sign-out clearing, and a Prisma point-in-time-restore
+backup drill. Remaining gates: the owner's real-phone UI verdict
+and a 5-user test with students/researchers (no real-user results
+yet) — marked pending in `docs/release/FINAL_VERIFICATION.md`,
+not claimed as done.
 
 The project is governed strictly by the following baseline documents:
 - `PRODUCT.md`: The definition of the product, user requirements, and scope.
@@ -207,8 +210,8 @@ Unconfigured deployments are demo-only with no login shown. Full
 model and retention statement:
 [docs/PRIVACY_AND_RETENTION.md](docs/PRIVACY_AND_RETENTION.md);
 public policy page: `/privacy` on the deployment. Live sign-in was
-proven 2026-12-29; the Google consent screen remains in Testing
-(test users only) until published.
+proven 2026-12-29 and the Google consent screen is In production
+(basic scopes only), so any Google account can sign in.
 
 ## Architecture boundary
 
@@ -234,9 +237,11 @@ see `docs/operations/DB_ALTERNATIVES_100.md`) + a Gemini API key.
 The repo ships a `Dockerfile` and a Render
 Blueprint (`render.yaml`); deployment is a few dashboard steps:
 
-1. **Neon:** create a free project at [neon.tech](https://neon.tech) and copy
-   its connection string (it looks like
-   `postgresql://user:password@ep-….aws.neon.tech/neondb?sslmode=require`).
+1. **Prisma Postgres:** create a free database at
+   [prisma.io/postgres](https://www.prisma.io/postgres), claim it into
+   your workspace, and copy its **direct** (non-pooled) connection
+   string. (Neon also works; the live deployment switched to Prisma
+   on 2026-12-29 — see `docs/operations/DB_ALTERNATIVES_100.md`.)
    No manual schema setup — the app creates the pgvector extension and all
    tables on first start.
 2. **Gemini:** create an API key in
@@ -254,12 +259,15 @@ Free-tier caveats:
 
 - **Render free services spin down after ~15 minutes idle.** The next request
   wakes the service but can take ~a minute; this is expected, not an outage.
-- **Neon free tier** is sized for development/demo workloads (storage,
-  compute and 5 GB/month public network transfer limits apply) and scales
-  to zero when idle, adding a short cold start to the first query after a
-  pause. Retrieval ranks inside Postgres with bounded fetches so a query
-  moves kilobytes, not the corpus — see
+- **Prisma Postgres free tier** (the live store) meters 200,000 SQL
+  operations/month with 2 GiB storage and a 12-hour point-in-time
+  recovery window (no daily backups); it hard-stops instead of
+  billing. Retrieval ranks inside Postgres with bounded fetches so a
+  query moves kilobytes, not the corpus — see
   `docs/evaluation/TRANSFER_AUDIT_88.md` for the audit and budget.
+  (Neon also works as a provider; its free tier meters 5 GB/month
+  public network transfer, which the live deployment exhausted on
+  2026-12-27 before switching.)
 - **Gemini free tier** has per-minute/daily request quotas; heavy evaluation
   runs may need to be spread out.
 

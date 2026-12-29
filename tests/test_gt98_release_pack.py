@@ -66,10 +66,11 @@ def test_limitations_section_numbers_carry_caveats():
     assert "OCR is deferred by decision" in html
     assert "sign-in" in html.lower()
     # #102 built the browser flow and live sign-in was proven
-    # 2026-12-29; the pending gate is now consent-screen publishing
-    # (Testing status, test users only) — #104 stale-docs cleanup.
+    # 2026-12-29; the consent screen was then published In
+    # production the same day — #106 stale-status cleanup.
     assert "still needs the owner to register a Google sign-in client" not in html
-    assert "consent screen is still in Testing" in html
+    assert "consent screen is In production" in html
+    assert "still in Testing" not in html
     assert "live-proven (2026-12-29)" in html
 
 
@@ -114,17 +115,17 @@ def test_release_docs_exist_with_required_sections():
         "### 2-minute version",
         "### 5-minute version",
         "## Resume bullets (verified claims only)",
-        "pending reset",
+        "FINAL_VERIFICATION.md",
     ):
         assert needle in portfolio
 
     audience = _read(RELEASE / "FIRST_AUDIENCE_AND_USER_TESTS.md")
     for needle in (
         "## Options",
-        "## Recommendation (owner decides)",
+        "## Decision (owner, 2026-12-29)",
         "## 5-user task-based test plan",
         "no user results",
-        "Owner decision needed",
+        "students/researchers",
     ):
         assert needle in audience
 

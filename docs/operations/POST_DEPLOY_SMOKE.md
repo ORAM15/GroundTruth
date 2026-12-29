@@ -13,9 +13,10 @@ python3 scripts/smoke_test.py --base-url https://groundtruth-nf8i.onrender.com
 - After every merge that auto-deploys to Render (wait for the deploy to
   finish; the first request may also pay the ~1 minute free-tier
   cold start — the default 90s per-request timeout covers it).
-- After the Neon transfer allowance resets, before claiming Phase 2/6
-  live proof: this run *is* that gate.
-- After rotating any secret or changing Render/Neon settings.
+- After any database/provider change, before claiming live proof:
+  this run *is* that gate (it passed on the fresh Prisma store and
+  again post-Phase-5b merge, 2026-12-29).
+- After rotating any secret or changing Render/Prisma settings.
 - When the demo "feels broken": the first FAIL line localises the layer.
 
 Precondition: the deployment must be in anonymous-writable demo
@@ -34,7 +35,7 @@ Repeated runs still spend Gemini free-tier quota.
 | # | Check | Pass means | Fail usually means |
 |---|---|---|---|
 | 1 | `health` | process up, `{"status": "ok"}` | deploy crashed / still waking (retry once after a minute) |
-| 2 | `ready` | evidence store answers `SELECT 1` | Neon suspended (transfer/compute), `DATABASE_URL` wrong/missing |
+| 2 | `ready` | evidence store answers `SELECT 1` | Prisma store unreachable/allowance exhausted, `DATABASE_URL` wrong/missing |
 | 3 | `documents` | library list loads | store reachable but schema/query broken |
 | 4 | `upload` | synthetic PDF stored (or duplicate) | ingestion, embedding provider, or quota failure |
 | 5 | `cited_query` | `ANSWERED`, smoke fact present, citation names the synthetic document | retrieval/generation/citation-verification regression |
@@ -55,9 +56,10 @@ a partial run can never print `SMOKE PASS`.
 
 1. `health` FAIL twice, minutes apart → Render dashboard: deploy logs,
    service suspended? Free tier never needs a card; do not upgrade.
-2. `ready` FAIL with `health` PASS → Neon console: transfer/compute
-   allowance, project suspended? Check the alert email first. Waiting
-   for the billing-period reset is the free fix; data is not deleted.
+2. `ready` FAIL with `health` PASS → Prisma console: operations/
+   storage allowance, database status? Check the alert email first.
+   The free tier hard-stops instead of billing; do not upgrade
+   without the owner's explicit approval.
 3. `upload` FAIL → Gemini quota (429) or provider outage; check the
    document's labelled state in the UI, retry later. Never re-upload in
    a loop — the pacer and retry path already bound this.

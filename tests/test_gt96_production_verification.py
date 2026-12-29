@@ -242,7 +242,7 @@ def test_waking_styles_both_themes_and_reduced_motion():
 def test_operations_docs_exist_and_carry_no_secrets():
     docs = {
         "POST_DEPLOY_SMOKE.md": ("SMOKE PASS", "scope_exclusion", "Exit codes"),
-        "PERF_COST_BUDGET.md": ("5 GB", "Gemini", "binds first", "not measured"),
+        "PERF_COST_BUDGET.md": ("200,000", "Gemini", "binds first", "not measured"),
         "BACKUP_RESTORE_AND_SECRETS.md": (
             "restore", "rotation", "never", "smoke",
         ),

@@ -364,8 +364,8 @@ def test_docs_describe_flow_built_live_proof_pending():
     assert "sessionStorage" in privacy
     # The old "flow not built" / "not yet proven live" claims must
     # be gone: live sign-in was proven 2026-12-29 (#104 docs
-    # cleanup), with the consent screen honestly still in Testing.
+    # cleanup); consent screen published In production (#106).
     assert "browser sign-in flow is not built" not in limitations
     assert "not yet proven live" not in limitations
     assert "Live-proven 2026-12-29" in limitations
-    assert "Testing" in limitations
+    assert "In production" in limitations

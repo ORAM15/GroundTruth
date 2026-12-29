@@ -1,12 +1,20 @@
 # GroundTruth — Honest Limitations (Phase 7a, issue #98)
 
-Date: 2026-12-29. Status: **draft release pack, prepared locally while
-the Neon document store is suspended** (5 GB/month free transfer
-allowance exhausted 2026-12-27; data not deleted, no upgrade —
-free-tier rule). Merging this pack deploys the landing after owner screenshot
-approval; live proof for slices 2d/3a/4a/6a (and live sign-in for
-5a) is pending the allowance reset and is marked as such wherever
-it matters. Re-check this dated status before reusing it.
+Date: 2026-12-29. Status: **release pack live.** The Neon document
+store's 5 GB/month free transfer allowance was exhausted 2026-12-27
+(data not deleted, no upgrade — free-tier rule); the store switched
+to free Prisma Postgres on 2026-12-29 (issue #100 audit, direct
+connection, Singapore, no payment method; Neon left untouched as
+rollback). The same day, live proof passed on the new store: the
+synthetic smoke script (all 7 checks), the Phase 2 injection proof,
+the desktop three-zone UI check in both themes, and Google sign-in
+with private-workspace isolation (private synthetic upload, cited
+answer; anonymous API shows only public documents). That session
+also found a sign-out defect — private content stayed on screen
+until reload — fixed in issue #104 and pending live re-proof after
+deploy; sign-out isolation itself was verified after reload. Remaining gates are listed at the end and
+marked as such wherever they matter. Re-check this dated status
+before reusing it.
 
 Two kinds of number appear below and must never be mixed:
 
@@ -113,40 +121,43 @@ Source: `docs/operations/PERF_COST_BUDGET.md`,
 1. **Gemini free quota** binds first for question volume (broad
    question ≤6 embedding + ≤6 generation calls; declines below the
    gate never call generation).
-2. **Neon transfer 5 GB/month.** After the #88 fix a search is
-   estimated to move ≈5–50 KB (was ≈40–60 MB when every search shipped the whole
-   library — that failure mode suspended the store and is guarded
-   by bounded-fetch tests). Bulk ingestion writes ≈40 KB/chunk
-   remain the largest item; keep re-ingestion deliberate.
+2. **Database operations (Prisma Postgres free tier).** The live
+   store switched from Neon to Prisma Postgres on 2026-12-29 after
+   Neon's 5 GB/month transfer allowance was exhausted; Prisma meters
+   SQL operations instead of transfer (200,000/month free allowance;
+   the switch-day smoke + injection proof used 55). After the #88
+   fix a search is estimated to move ≈5–50 KB (was ≈40–60 MB when
+   every search shipped the whole library — that failure mode
+   suspended the Neon store and is guarded by bounded-fetch tests).
+   Bulk ingestion remains the largest item; keep re-ingestion
+   deliberate.
 3. **Render free** spin-down: first visit after idle can take up to
    ~1 minute; the UI shows an honest waking state.
-4. **Neon compute**: ranking scans are O(corpus) inside Postgres
+4. **Database compute**: ranking scans are O(corpus) inside Postgres
    per query — transfer-bounded, not compute-bounded; the grouped
    dense shape cannot use a future HNSW index as-is.
 
 ## Pending owner / live gates (not done, not claimed)
 
-- **Live proof pending Neon reset:** the Phase 2c post-merge
-  injection-bearing-document proof, Phase 3 live UI check on a
-  real phone, Phase 4 live spot-check, Phase 6 smoke run, and
-  this landing's live rendering all wait
-  for the transfer allowance reset. Local/CI proof and
-  mock-data screenshots are what exists today.
-- **Live sign-in built, not yet proven live:** accounts/isolation
-  (issue #94) and the Google Identity Services browser sign-in flow
-  (issue #102) are built and CI-proven with identity doubles, but
-  live sign-in still needs the owner to create a free Google OAuth
-  web client (Authorized JavaScript origin
-  `https://groundtruth-nf8i.onrender.com`, no redirect URI, no
-  client secret) and set `GT_OIDC_ISSUER` /
-  `GT_OIDC_AUDIENCE` on Render (`docs/PRIVACY_AND_RETENTION.md`),
-  then prove sign-in, private upload, isolation, and sign-out on
-  the live deployment. Until then the demo is public and
-  synthetic-only: **do not upload personal files.**
-- **First audience undecided** (options + recommendation in
-  `FIRST_AUDIENCE_AND_USER_TESTS.md`); **no real-user results
-  exist yet** — the 5-user plan there is ready to run after reset,
-  with no fabricated outcomes.
+- **Live-proven 2026-12-29 on Prisma Postgres:** synthetic smoke
+  run (Phase 6), injection-bearing-document proof (Phase 2),
+  desktop three-zone UI in both themes (Phase 3), and Google
+  sign-in + private-workspace isolation (Phase 5; immediate
+  sign-out clearing fixed in #104, live re-proof pending deploy).
+  Still pending: the Phase 3 UI verdict on the owner's real phone.
+- **Google consent screen in Testing:** live sign-in works, but
+  only for approved test users (the owner is currently the sole
+  test user). Publishing the consent screen needs the homepage
+  and privacy-policy URLs — the public
+  `https://groundtruth-nf8i.onrender.com/privacy` page (issue
+  #104) provides the latter — and is not done yet. Until then,
+  everyone else gets the read-only synthetic demo: **do not upload
+  personal files to it.**
+- **First audience chosen: students/researchers** (options +
+  recommendation in `FIRST_AUDIENCE_AND_USER_TESTS.md`);
+  **no real-user results exist yet** — the 5-user plan there is
+  ready to run with synthetic documents, with no fabricated
+  outcomes.
 - **Backup/restore and secrets rotation** are runbooks
   (`docs/operations/BACKUP_RESTORE_AND_SECRETS.md`), not yet
   drilled live.

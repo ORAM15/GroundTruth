@@ -207,17 +207,17 @@
     </article>
     <article class="limitation">
       <h3>What it cannot do yet</h3>
-      <p>Scanned or image-only PDFs have no extractable text — OCR is deferred by decision. Semantic inversion (a genuine quote used to imply the opposite) is not checkable by the current gates. Private-workspace isolation and the browser sign-in flow are built and CI-proven with identity doubles, but live sign-in still needs the owner to register a Google sign-in client and configure the deployment, so treat this demo as public and synthetic-only until the sign-in button appears.</p>
+      <p>Scanned or image-only PDFs have no extractable text — OCR is deferred by decision. Semantic inversion (a genuine quote used to imply the opposite) is not checkable by the current gates. Google sign-in and private-workspace isolation are live-proven (2026-12-29), but the consent screen is still in Testing, so only approved test users can sign in; everyone else gets the read-only synthetic demo — do not upload personal files to it.</p>
     </article>
     <article class="limitation">
       <h3>Free-tier ceilings</h3>
-      <p>Gemini free quota binds first for question volume; the database transfer allowance (5 GB/month) binds via bulk uploads. When a ceiling is hit, the app says so plainly instead of failing silently.</p>
+      <p>Gemini free quota binds first for question volume; the document store (Prisma Postgres free tier, switched live 2026-12-29 after Neon's transfer allowance was exhausted) meters database operations instead. When a ceiling is hit, the app says so plainly instead of failing silently.</p>
     </article>
   </div>
 </section>
 
 <footer>
-  <p>GroundTruth answers only from stored evidence and verifies every citation before showing an answer. When the evidence is not enough, it says so — plainly, and without inventing a source.</p>
+  <p>GroundTruth answers only from stored evidence and verifies every citation before showing an answer. When the evidence is not enough, it says so — plainly, and without inventing a source. <a href="/privacy">Privacy</a> · <a href="https://github.com/ORAM15/GroundTruth">Source on GitHub</a></p>
 </footer>
 
 <script src="/static/app.js"></script>

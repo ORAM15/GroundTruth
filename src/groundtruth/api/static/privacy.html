@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="GroundTruth privacy policy: what the public demo and signed-in private workspaces store, how Google sign-in identity is used, and how documents are processed, retained, deleted, and exported.">
+<title>Privacy — GroundTruth</title>
+<script>
+/* Theme before first paint (no flash): saved choice wins, otherwise
+ * the operating system's prefers-color-scheme. */
+(function () {
+  var saved = null;
+  try { saved = window.localStorage.getItem("gt-theme"); } catch (e) { saved = null; }
+  var theme = saved === "dark" || saved === "light" ? saved
+    : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+        ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.style.backgroundColor = theme === "light" ? "#fbf9f5" : "#081425";
+  document.documentElement.style.colorScheme = theme;
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GT</span>
+      <div>
+        <h1>GroundTruth</h1>
+        <p class="tagline">Answers from your documents — cited, or honestly declined.</p>
+      </div>
+    </div>
+    <div class="header-meta">
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light theme">Light theme</button>
+      <a class="landing-link" href="/">Back to the app</a>
+    </div>
+  </div>
+</header>
+
+<main class="privacy">
+  <p class="landing-eyebrow">Privacy policy</p>
+  <h2 class="privacy-title">What GroundTruth stores, and what it does not</h2>
+  <p class="privacy-updated">Effective 29 December 2026. This page describes the
+  GroundTruth deployment at groundtruth-nf8i.onrender.com in plain words. It is
+  written to match how the software actually behaves — the code is public in the
+  <a href="https://github.com/ORAM15/GroundTruth">GroundTruth GitHub repository</a>,
+  and the fuller technical statement is
+  <code>docs/PRIVACY_AND_RETENTION.md</code> there.</p>
+
+  <section class="privacy-card" aria-labelledby="privacy-demo">
+    <h3 id="privacy-demo">The public demo is synthetic — keep personal files off it</h3>
+    <p>The public demo workspace contains synthetic example documents. Anyone can
+    view them and ask questions about them without signing in. When sign-in is
+    configured, anonymous visitors get read-only access to that demo; uploading
+    requires signing in, and signed-in uploads go to your private workspace, never
+    to the public demo. Do not upload personal files anywhere you are not sure
+    which workspace you are in — the page header always says whether you are
+    viewing the public demo or your private workspace.</p>
+  </section>
+
+  <section class="privacy-card" aria-labelledby="privacy-signin">
+    <h3 id="privacy-signin">Signing in with Google</h3>
+    <p>Sign-in uses Google Identity Services. Google returns an ID token to your
+    browser; the GroundTruth server verifies its signature, issuer, audience, and
+    expiry on every request. Your private workspace is derived from a one-way hash
+    of the token's issuer and subject identifier, so the raw subject identifier
+    does not appear in document ids, URLs, or logs. GroundTruth does not display
+    or store your Google name, email address, or profile picture, and it never
+    receives your Google password. There is no client secret in this flow.</p>
+    <p>The ID token is kept in your browser's <code>sessionStorage</code> — it is
+    gone when the tab closes — and the only other browser storage GroundTruth uses
+    is your light/dark theme choice in <code>localStorage</code>. GroundTruth sets
+    no advertising or analytics cookies and runs no trackers. Signing out clears
+    the token and immediately clears your private documents, conversation, and
+    evidence inspector from the screen; it signs you out of GroundTruth only, not
+    out of Google itself, so on a shared device also sign out of Google or close
+    the tab.</p>
+    <p>As of 29 December 2026 the Google sign-in consent screen is in
+    <strong>Testing</strong> status: only approved test users can sign in. This
+    page will be updated when that changes.</p>
+  </section>
+
+  <section class="privacy-card" aria-labelledby="privacy-documents">
+    <h3 id="privacy-documents">Your documents and how they are processed</h3>
+    <p>An uploaded PDF is parsed into text passages with page lineage, embedded,
+    and stored in a hosted Postgres database (the live deployment uses Prisma
+    Postgres) together with its passages and embeddings. Private-workspace
+    documents are readable, searchable, retryable, deletable, and exportable only
+    by the signed-in owner: every data path filters by workspace in the database,
+    and another user's document is indistinguishable from one that does not exist.</p>
+    <p><strong>Private does not mean never leaving the server.</strong> Passage
+    text is sent to Google's Gemini API (free tier) to create embeddings when a
+    document is ingested, and when you ask a question, the question plus the
+    retrieved evidence passages are sent to Gemini to compose the answer. Only
+    passages retrieved for that question are sent. Do not upload documents whose
+    contents must not reach that provider. GroundTruth runs on free tiers
+    (Render hosting, Prisma Postgres, Gemini); those providers process data under
+    their own terms.</p>
+  </section>
+
+  <section class="privacy-card" aria-labelledby="privacy-retention">
+    <h3 id="privacy-retention">Retention, deletion, and export</h3>
+    <p>Private documents are kept until you delete them; there is no automatic
+    expiry. Deleting a document removes it, its versions, passages, embeddings,
+    and ingestion job from the evidence store in one transaction. Backups, where
+    taken, may retain deleted rows until backup rotation. You can export your
+    workspace at any time while signed in: the export contains your documents,
+    passage texts, and lineage as JSON (embeddings are derived data and are not
+    exported).</p>
+    <p>Question logs are deliberately thin: each question logs counts and
+    timings only — no question text, document text, titles, or secrets.
+    Server error logs are less thin: when an upload or retry fails, the log
+    line can include the filename or document id so the failure can be
+    diagnosed. Rate limits apply to uploads, questions, and exports to keep
+    the free-tier deployment usable.</p>
+  </section>
+
+  <section class="privacy-card" aria-labelledby="privacy-contact">
+    <h3 id="privacy-contact">Questions, corrections, and changes</h3>
+    <p>GroundTruth is a small open-source project, not a certified service: it
+    makes no compliance certifications and offers no warranty. Questions or
+    privacy concerns can be raised in the
+    <a href="https://github.com/ORAM15/GroundTruth/issues">GitHub repository's
+    issue tracker</a>. If this policy changes, the effective date above changes
+    with it, and the change is visible in the repository history.</p>
+  </section>
+</main>
+
+<footer>
+  <p>GroundTruth answers only from stored evidence and verifies every citation
+  before showing an answer. <a href="/privacy">Privacy</a> ·
+  <a href="https://github.com/ORAM15/GroundTruth">Source on GitHub</a></p>
+</footer>
+
+<script src="/static/privacy.js"></script>
+</body>
+</html>

@@ -65,9 +65,12 @@ def test_limitations_section_numbers_carry_caveats():
     # Pending gates stated, OCR deferred.
     assert "OCR is deferred by decision" in html
     assert "sign-in" in html.lower()
-    # #102 built the browser flow; the pending gate is now the owner
-    # registering a Google client + configuring the deployment.
-    assert "still needs the owner to register a Google sign-in client" in html
+    # #102 built the browser flow and live sign-in was proven
+    # 2026-12-29; the pending gate is now consent-screen publishing
+    # (Testing status, test users only) — #104 stale-docs cleanup.
+    assert "still needs the owner to register a Google sign-in client" not in html
+    assert "consent screen is still in Testing" in html
+    assert "live-proven (2026-12-29)" in html
 
 
 def test_landing_styles_use_owner_palettes_not_gold():

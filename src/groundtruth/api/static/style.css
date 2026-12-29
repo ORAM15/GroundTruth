@@ -1332,3 +1332,51 @@ textarea:focus-visible,
   .landing-copy, .receipt-demo { padding: 1.25rem 1.2rem; }
   .limitations { padding: 0.5rem 1rem 1.25rem; }
 }
+
+/* Public privacy page (#104): same zones/palette as the app, one
+ * readable column. Linked from the footer so Google consent
+ * publishing has a privacy-policy URL on the app domain. */
+.privacy {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 1rem;
+}
+
+.privacy-title { font-size: 2rem; margin: 0.3rem 0 0; line-height: 1.2; }
+
+.privacy-updated { color: var(--muted); line-height: 1.7; margin: 1rem 0 1.5rem; }
+
+.privacy-card {
+  background: var(--panel-bg);
+  border: 1px solid var(--line-soft);
+  border-top: 4px solid var(--verified-line);
+  border-radius: 20px;
+  padding: 1.2rem 1.3rem;
+  margin: 0 0 1rem;
+  min-width: 0;
+}
+
+.privacy-card h3 { margin: 0; font-size: 1.2rem; }
+
+.privacy-card p {
+  margin: 0.6rem 0 0;
+  color: var(--muted);
+  line-height: 1.7;
+  overflow-wrap: break-word;
+}
+
+.privacy-card strong { color: var(--text); }
+
+.privacy a, footer a { color: var(--accent-text); }
+
+.privacy code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .privacy { padding: 1.25rem 1rem 0.5rem; }
+  .privacy-title { font-size: 1.6rem; }
+  .privacy-card { padding: 1rem 1.1rem; }
+}

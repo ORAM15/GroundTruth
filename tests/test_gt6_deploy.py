@@ -66,9 +66,11 @@ def test_create_session_factory_normalises_url_before_create_engine(monkeypatch)
 
     def spy(url, **kwargs):
         captured["url"] = url
+        captured["kwargs"] = kwargs
         # Return a real (SQLite) engine so create_all can run; the point of
-        # this test is only which URL string reaches create_engine.
-        return real_create_engine("sqlite://", **kwargs)
+        # this test is only which URL string reaches create_engine. The
+        # Postgres-only engine kwargs (#100) cannot go to SQLite.
+        return real_create_engine("sqlite://")
 
     monkeypatch.setattr(db_module, "create_engine", spy)
     factory, engine = create_session_factory(
@@ -99,8 +101,9 @@ class _RecordingConnection:
     def __exit__(self, *exc: object) -> bool:
         return False
 
-    def execute(self, clause, *args, **kwargs) -> None:
+    def execute(self, clause, *args, **kwargs):
         self.statements.append(str(clause))
+        return SimpleNamespace(first=lambda: None)
 
 
 class _FakeEngine:
@@ -121,7 +124,13 @@ def test_ensure_extensions_creates_vector_for_postgresql():
     engine = _FakeEngine("postgresql")
     ensure_extensions(engine)
     assert engine.begin_calls == 1
-    assert engine.connection.statements == ["CREATE EXTENSION IF NOT EXISTS vector"]
+    assert engine.connection.statements == [
+        (
+            "SELECT extnamespace::regnamespace::text FROM pg_extension "
+            "WHERE extname = 'vector'"
+        ),
+        "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public",
+    ]
 
 
 def test_ensure_extensions_is_noop_for_sqlite():

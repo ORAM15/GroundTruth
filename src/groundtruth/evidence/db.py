@@ -133,6 +133,7 @@ def normalize_database_url(database_url: str) -> str:
     URLs (``postgresql+psycopg://``, ``postgresql+psycopg2://``) and
     non-Postgres URLs (``sqlite://``) are returned untouched.
     """
+    database_url = database_url.strip()
     for prefix in ("postgresql://", "postgres://"):
         if database_url.startswith(prefix):
             return "postgresql+psycopg://" + database_url[len(prefix) :]
@@ -150,7 +151,77 @@ def ensure_extensions(engine) -> None:
     if engine.dialect.name != "postgresql":
         return
     with engine.begin() as connection:
-        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        # Issue #100 portability: some providers (e.g. Supabase) let an
+        # admin pre-enable pgvector into a dedicated ``extensions``
+        # schema. If it already exists anywhere, creating it again is
+        # unnecessary (and may need privileges the app role lacks);
+        # the engine's search_path includes ``extensions`` so the
+        # ``vector`` type resolves either way. On a fresh database the
+        # app creates it in ``public`` as the owner role.
+        row = connection.execute(
+            text(
+                "SELECT extnamespace::regnamespace::text FROM pg_extension "
+                "WHERE extname = 'vector'"
+            )
+        ).first()
+        if row is not None and row[0] not in ("public", "extensions"):
+            # Installed where the engine search_path (public,extensions)
+            # cannot resolve the vector type; fail with guidance instead
+            # of a bare "type vector does not exist" from create_all.
+            raise RuntimeError(
+                f"pgvector is installed in schema {row[0]!r}, which is not "
+                "on the app search_path (public,extensions). Move it with "
+                "ALTER EXTENSION vector SET SCHEMA public, or reinstall "
+                "it in public/extensions."
+            )
+        if row is None:
+            connection.execute(
+                text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
+            )
+
+
+def engine_kwargs_for(database_url: str) -> dict:
+    """Engine settings, portable across hosted Postgres providers (#100).
+
+    Postgres gets: a bounded pool (5 + 5 overflow = 10 connections,
+    inside low free-tier caps such as Aiven's 20), a connect timeout
+    so a paused/unreachable database fails fast instead of hanging
+    startup, ``prepare_threshold=None`` so transaction-mode poolers
+    (Supabase Supavisor/PgBouncer, which cannot keep prepared
+    statements across transactions) work, and a search_path covering
+    ``public`` plus ``extensions`` (where Supabase pre-installs
+    pgvector). Behaviour on a direct connection is unchanged apart
+    from losing psycopg's automatic statement preparation.
+    """
+    kwargs: dict = {"pool_pre_ping": True, "pool_recycle": 300}
+    normalized = normalize_database_url(database_url)
+    # Only bare URLs (normalised to psycopg v3 above) and explicit
+    # postgresql+psycopg:// get psycopg-v3 connect_args. Other drivers
+    # (psycopg2/asyncpg/pg8000) keep their previous behaviour exactly.
+    if normalized.startswith("postgresql+psycopg://"):
+        # Preserve any operator-supplied libpq options from the URL;
+        # only add our search_path when they did not set one.
+        from urllib.parse import parse_qsl, urlsplit
+
+        user_options = dict(parse_qsl(urlsplit(normalized).query)).get(
+            "options", ""
+        )
+        if "search_path" in user_options:
+            options = user_options
+        elif user_options:
+            options = user_options + " -c search_path=public,extensions"
+        else:
+            options = "-c search_path=public,extensions"
+        kwargs.update(
+            pool_size=5,
+            max_overflow=5,
+            connect_args={
+                "connect_timeout": 15,
+                "prepare_threshold": None,
+                "options": options,
+            },
+        )
+    return kwargs
 
 
 def create_session_factory(database_url: str):
@@ -159,8 +230,7 @@ def create_session_factory(database_url: str):
     # autosuspend) can strand them (issue #86).
     engine = create_engine(
         normalize_database_url(database_url),
-        pool_pre_ping=True,
-        pool_recycle=300,
+        **engine_kwargs_for(database_url),
     )
     if engine.dialect.name == "sqlite":
         # SQLite does not enforce foreign keys unless asked, per connection.

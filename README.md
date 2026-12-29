@@ -250,6 +250,9 @@ Free-tier caveats:
 - **Gemini free tier** has per-minute/daily request quotas; heavy evaluation
   runs may need to be spread out.
 
+Database provider audit + migration plan (issue #100):
+`docs/operations/DB_ALTERNATIVES_100.md` — the app moves between
+hosted Postgres providers by changing `DATABASE_URL` only.
 Operations (issue #96): after each deploy run the synthetic-only smoke
 test — `python3 scripts/smoke_test.py --base-url <url>` — per
 `docs/operations/POST_DEPLOY_SMOKE.md`. Performance/cost budget and

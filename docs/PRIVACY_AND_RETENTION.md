@@ -18,7 +18,7 @@
   UI shows no login. Once a provider is configured, anonymous access
   becomes read-only demo and uploads require sign-in.
 
-## Sign-in configuration (the one owner step for live sign-in)
+## Sign-in configuration (live since 2026-12-29)
 
 Sign-in is standard OIDC bearer-token verification against the
 provider's JWKS — no paid auth service, no secrets in the repo.
@@ -47,16 +47,24 @@ on the deployment (Render → Environment):
   (`<issuer>/.well-known/openid-configuration` -> `jwks_uri`)
 
 Do not put the Google client secret anywhere: this flow never uses
-it. Until the owner completes that step, live sign-in is not
-proven — isolation and the browser flow are proven locally/CI with
-identity doubles, and sign-in is never faked. A non-Google issuer
-keeps bearer-token verification but gets no browser flow.
+it. The owner completed that step on 2026-12-29 and live sign-in
+was proven end to end the same day (sign-in, private synthetic
+upload, cited answer, sign-out isolation; anonymous API shows only
+public documents). The Google consent screen is still in
+**Testing** status with the owner as sole test user; publishing it
+needs the homepage and privacy-policy URLs — the public `/privacy`
+page (issue #104) is the privacy-policy URL on the app domain, and
+its plain-language text is consistent with this document. A
+non-Google issuer keeps bearer-token verification but gets no
+browser flow.
 
 The web UI stores the ID token in `sessionStorage` (`gt-id-token`,
 tab-scoped: gone when the tab closes) and attaches it to API calls.
 Token contents are never rendered — no email, name, or picture; the
 signed-in state is a neutral line plus the server-driven workspace
-badge. Sign-out clears the token and returns to the read-only demo
+badge. Sign-out clears the token and immediately clears private
+documents, selection, conversation, and the evidence inspector from
+the screen (issue #104) before returning to the read-only demo
 view; an expired or rejected token is cleared the same way, with a
 plain-words message. Sign-out ends the GroundTruth session only —
 it does not sign the browser out of Google itself, so on a shared

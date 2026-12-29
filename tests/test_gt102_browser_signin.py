@@ -357,12 +357,15 @@ def test_docs_describe_flow_built_live_proof_pending():
     )
     for text in (privacy, limitations):
         assert "https://groundtruth-nf8i.onrender.com" in text
-        assert "GT_OIDC_ISSUER" in text
-        assert "GT_OIDC_AUDIENCE" in text
+    assert "GT_OIDC_ISSUER" in privacy
+    assert "GT_OIDC_AUDIENCE" in privacy
     assert "Authorized JavaScript origin" in privacy
     assert "no client secret" in privacy.lower()
     assert "sessionStorage" in privacy
-    # The old "flow not built" claim must be gone, replaced by the
-    # honest pending-live-proof gate.
+    # The old "flow not built" / "not yet proven live" claims must
+    # be gone: live sign-in was proven 2026-12-29 (#104 docs
+    # cleanup), with the consent screen honestly still in Testing.
     assert "browser sign-in flow is not built" not in limitations
-    assert "not yet proven live" in limitations
+    assert "not yet proven live" not in limitations
+    assert "Live-proven 2026-12-29" in limitations
+    assert "Testing" in limitations

@@ -521,6 +521,15 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
 
+@app.get("/privacy")
+def privacy() -> FileResponse:
+    """Public privacy policy (issue #104), served on the app domain
+    so Google consent-screen publishing has a privacy-policy URL.
+    Static plain-language page consistent with
+    docs/PRIVACY_AND_RETENTION.md; no data, no auth, same CSP."""
+    return FileResponse(STATIC_DIR / "privacy.html", media_type="text/html")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}

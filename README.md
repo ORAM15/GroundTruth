@@ -6,20 +6,27 @@ GroundTruth is a trustworthy evidence-grounded document QA system. It allows use
 
 ## Project State
 
-**Current Phase:** Phases 0–6 slices merged (see the phase evidence
-table in `docs/release/PORTFOLIO_PACK.md`); Phase 7a release pack
-(issue #98) adds the landing receipt demo and honest limitations.
+**Current Phase:** Phases 0–7 build slices merged (see the phase
+evidence table in `docs/release/PORTFOLIO_PACK.md`); Phase 7a
+release pack (issue #98) adds the landing receipt demo and honest
+limitations. First audience: students/researchers.
 Measured results: `docs/release/LIMITATIONS.md` (method, sample
 sizes, doubles vs live kept separate). First-audience options and
 the 5-user test plan: `docs/release/FIRST_AUDIENCE_AND_USER_TESTS.md`.
 The older `docs/portfolio/GT7_PORTFOLIO_PACK.md` is kept as history
 (production-debugging story GT-8…GT-11); its numbers are superseded.
 
-**Current Status:** Deployed on Render (free tier) + Neon Postgres +
-Gemini free tier, with the Neon document store currently suspended
-until its monthly transfer allowance resets — the app returns an
-honest store-unavailable state meanwhile, and live-gated proof is
-marked pending in the release docs, not claimed as done.
+**Current Status:** Deployed on Render (free tier) + Prisma
+Postgres (free tier, Singapore; switched live 2026-12-29 after the
+Neon store's monthly transfer allowance was exhausted — Neon left
+untouched as rollback) + Gemini free tier. Live-proven 2026-12-29:
+synthetic smoke script (all 7 checks), injection proof, desktop
+three-zone UI in both themes, and Google sign-in with
+private-workspace isolation. The Google consent screen is still in
+Testing (owner is the sole test user); the public privacy policy
+is at `/privacy` on the app domain. Remaining gates (phone UI
+verdict, backup drill, 5-user test, consent publishing) are marked
+pending in the release docs, not claimed as done.
 
 The project is governed strictly by the following baseline documents:
 - `PRODUCT.md`: The definition of the product, user requirements, and scope.
@@ -197,8 +204,11 @@ cross-owner access indistinguishable from not-found. Sign-in is
 OIDC/JWKS bearer verification behind `GT_OIDC_ISSUER` /
 `GT_OIDC_AUDIENCE` env config (free providers; no secrets in repo).
 Unconfigured deployments are demo-only with no login shown. Full
-model, retention statement, and the one owner provider step:
-[docs/PRIVACY_AND_RETENTION.md](docs/PRIVACY_AND_RETENTION.md).
+model and retention statement:
+[docs/PRIVACY_AND_RETENTION.md](docs/PRIVACY_AND_RETENTION.md);
+public policy page: `/privacy` on the deployment. Live sign-in was
+proven 2026-12-29; the Google consent screen remains in Testing
+(test users only) until published.
 
 ## Architecture boundary
 
@@ -217,8 +227,11 @@ Copy `.env.example` to `.env` and fill in `DATABASE_URL` and `GEMINI_API_KEY`
 
 ## Deploy your own
 
-The stack is free-tier end to end: Render (web service) + Neon (Postgres with
-pgvector) + a Gemini API key. The repo ships a `Dockerfile` and a Render
+The stack is free-tier end to end: Render (web service) + hosted
+Postgres with pgvector (the live deployment uses Prisma Postgres;
+Neon also works — the app moves by changing `DATABASE_URL` only,
+see `docs/operations/DB_ALTERNATIVES_100.md`) + a Gemini API key.
+The repo ships a `Dockerfile` and a Render
 Blueprint (`render.yaml`); deployment is a few dashboard steps:
 
 1. **Neon:** create a free project at [neon.tech](https://neon.tech) and copy

@@ -572,6 +572,12 @@ let tokenExpiryTimer = null;
  * stale signed-in UI. */
 let workspaceRefreshGeneration = 0;
 let transientAuthNotice = false;
+/* Issue #104: bumped whenever the signed-in identity leaves the
+ * screen (sign-out, expiry, rejected token, account switch). Async
+ * work captures it before fetching; a result that lands after the
+ * bump belongs to the previous identity and must never render —
+ * that resurrection is how private content survived sign-out. */
+let authGeneration = 0;
 
 function tokenExpiryMs(token) {
   /* Local expiry hint only — never trusted for identity. Returns
@@ -609,17 +615,111 @@ function scheduleTokenExpiry() {
   );
 }
 
+function renderWorkspaceChrome() {
+  /* Badge, export affordance, and the auth area all derive from
+   * workspaceState; render them together so they can never disagree
+   * (e.g. a "Private workspace" badge beside a sign-in button). */
+  const badge = $("workspace-badge");
+  if (badge) {
+    badge.textContent = workspaceState.authenticated
+      ? "Private workspace + public demo"
+      : workspaceState.auth_configured
+        ? "Public demo (read-only)"
+        : "Public demo";
+  }
+  const exportButton = $("export-button");
+  if (exportButton) exportButton.hidden = !workspaceState.authenticated;
+  renderAuthArea();
+}
+
 function clearPrivateOnScreenContent() {
-  /* Sign-out/expiry/account switch: answers, citations, and the
-   * inspector quote can contain private evidence — none of it may
-   * stay on screen for the next person at this browser. */
+  /* Issue #104 — sign-out/expiry/account switch, synchronously and
+   * regardless of what the network does next: the library list
+   * itself (private filenames), the selection, the conversation,
+   * the inspector quote, upload activity/result (private filename),
+   * the chosen-file and question inputs, and the signed-in chrome
+   * all leave the screen NOW. Before this fix only the
+   * conversation/inspector/selection cleared; the library stayed
+   * rendered until a later anonymous fetch happened to succeed, so
+   * a slow or failed refresh left private documents visible after
+   * sign-out until reload. The anonymous library is repopulated by
+   * the refresh that follows; until it lands the panel honestly
+   * says it is loading. */
+  authGeneration += 1;
+  workspaceState = { ...workspaceState, authenticated: false };
   selectedDocuments.clear();
+  libraryHasNonStored = false;
   renderScopeBar();
+  const list = $("documents-list");
+  if (list) clearChildren(list);
+  const count = $("library-count");
+  if (count) count.textContent = "…";
+  const docsEmpty = $("documents-empty");
+  if (docsEmpty) {
+    docsEmpty.textContent = "Loading the evidence library…";
+    docsEmpty.hidden = false;
+  }
+  const docsError = $("documents-error");
+  if (docsError) {
+    docsError.textContent = "";
+    docsError.hidden = true;
+  }
   const thread = $("conversation-thread");
   if (thread) clearChildren(thread);
   const empty = $("conversation-empty");
   if (empty) empty.hidden = false;
   if (typeof resetInspector === "function") resetInspector();
+  const activity = $("upload-activity");
+  if (activity) activity.hidden = true;
+  /* The activity card's text names the private file ("Stored: …");
+   * hiding the card is not clearing it (#104 review). */
+  for (const id of ["activity-label", "activity-detail", "upload-state"]) {
+    const el = $(id);
+    if (el) el.textContent = "";
+  }
+  const result = $("upload-result");
+  if (result) {
+    clearChildren(result);
+    result.hidden = true;
+  }
+  const fileInput = $("file-input");
+  if (fileInput) fileInput.value = "";
+  const dropzoneText = $("dropzone-text");
+  if (dropzoneText) dropzoneText.textContent = "Drop a PDF here, or choose a file";
+  const question = $("question-input");
+  if (question) question.value = "";
+  const askState = $("ask-state");
+  if (askState) askState.textContent = "";
+  const errorBanner = $("error-banner");
+  if (errorBanner) {
+    clearChildren(errorBanner);
+    errorBanner.hidden = true;
+  }
+  renderWorkspaceChrome();
+}
+
+function handleSessionRejected() {
+  /* Issue #104 review: a 401 from ANY path (ask, upload, poll,
+   * retry, export, delete — not just workspace/documents) means the
+   * server no longer accepts this token (revocation, clock skew)
+   * even if the local exp is still in the future. Treat it exactly
+   * like expiry: clear the token and the private screen now, then
+   * repopulate as the read-only demo. Returns false when there was
+   * no token to reject (anonymous 401s keep their own handling). */
+  if (!storedIdToken()) return false;
+  clearIdToken();
+  if (tokenExpiryTimer !== null) {
+    window.clearTimeout(tokenExpiryTimer);
+    tokenExpiryTimer = null;
+  }
+  authNotice =
+    "Your sign-in expired or was not accepted — you are back on " +
+    "the read-only public demo. Sign in again to use your " +
+    "private workspace.";
+  transientAuthNotice = false;
+  clearPrivateOnScreenContent();
+  refreshWorkspace().then(() => refreshDocuments());
+  return true;
 }
 
 async function handleExpiredToken() {
@@ -639,7 +739,7 @@ async function handleExpiredToken() {
   transientAuthNotice = false;
   clearPrivateOnScreenContent();
   await refreshWorkspace();
-  refreshDocuments();
+  await refreshDocuments();
 }
 
 function googleSignInConfig() {
@@ -767,6 +867,14 @@ async function handleGoogleCredential(response) {
     renderAuthArea();
     return;
   }
+  /* Account switch (#104): a different credential arriving while a
+   * token is stored means the previous identity's private content
+   * must leave the screen before the new one is verified — the same
+   * clearing as sign-out, generation bump included. */
+  const previousToken = storedIdToken();
+  if (previousToken && previousToken !== credential) {
+    clearPrivateOnScreenContent();
+  }
   storeIdToken(credential);
   if (storedIdToken() !== credential) {
     authNotice =
@@ -780,8 +888,11 @@ async function handleGoogleCredential(response) {
   if (workspaceState.authenticated) {
     selectedDocuments.clear();
     renderScopeBar();
-    refreshDocuments();
   }
+  /* Repopulate either way (#104 review): a rejected credential
+   * cleared the library in the 401 path, and leaving it on
+   * "Loading…" forever is its own silent failure. */
+  refreshDocuments();
   /* If the server rejected the token, refreshWorkspace's 401 path
    * has already cleared it and set the honest notice. */
 }
@@ -801,11 +912,10 @@ async function signOut() {
   transientAuthNotice = false;
   clearPrivateOnScreenContent();
   await refreshWorkspace();
-  refreshDocuments();
+  await refreshDocuments();
 }
 
 async function refreshWorkspace() {
-  const badge = $("workspace-badge");
   const generation = ++workspaceRefreshGeneration;
   const sentToken = storedIdToken();
   try {
@@ -817,6 +927,7 @@ async function refreshWorkspace() {
        * say so plainly instead of silently changing state. Only
        * clear the token this request actually sent — a stale 401
        * must never clear a fresh sign-in that landed meanwhile. */
+      let clearedIdentity = false;
       if (sentToken && storedIdToken() === sentToken) {
         clearIdToken();
         authNotice =
@@ -825,11 +936,21 @@ async function refreshWorkspace() {
           "private workspace.";
         transientAuthNotice = false;
         clearPrivateOnScreenContent();
+        clearedIdentity = true;
       }
       const retry = await fetch("/api/v1/workspaces");
       if (generation !== workspaceRefreshGeneration) return;
       if (!retry.ok) throw new Error("workspace check failed");
-      workspaceState = await retry.json();
+      const retryState = await retry.json();
+      if (generation !== workspaceRefreshGeneration) return;
+      workspaceState = retryState;
+      if (clearedIdentity) {
+        /* The clear above wiped the library (#104 review): a slow
+         * workspace 401 landing after the documents list already
+         * rendered must repopulate it as the demo, not strand the
+         * panel on "Loading…" until reload. */
+        await refreshDocuments();
+      }
       if (!workspaceState.auth_configured && authNotice) {
         authNotice =
           "Your saved sign-in is no longer accepted on this " +
@@ -837,8 +958,21 @@ async function refreshWorkspace() {
       }
     } else if (!response.ok) {
       throw new Error("workspace check failed");
+    } else if (sentToken !== storedIdToken()) {
+      /* The identity changed while this check was in flight (e.g.
+       * sign-out cleared the token): applying an authenticated
+       * response now would resurrect the signed-in UI. The newer
+       * refresh owns the screen. */
+      return;
     } else {
-      workspaceState = await response.json();
+      const freshState = await response.json();
+      if (
+        generation !== workspaceRefreshGeneration ||
+        sentToken !== storedIdToken()
+      ) {
+        return;
+      }
+      workspaceState = freshState;
       if (transientAuthNotice) {
         authNotice = "";
         transientAuthNotice = false;
@@ -848,29 +982,43 @@ async function refreshWorkspace() {
     if (generation !== workspaceRefreshGeneration) return;
     /* A failed check (provider 503, network drop) must not assert
      * "unconfigured legacy demo" on a configured deployment or
-     * strand a stored token with no sign-out. Keep the last-known
-     * state and say the check failed; nothing was changed. */
-    if (storedIdToken() || workspaceState.auth_configured) {
+     * strand a stored token with no sign-out. With a token still
+     * stored, keep the last-known state and say the check failed.
+     * Issue #104: with NO token stored (sign-out/expiry already
+     * cleared the screen) a failed check must never resurrect the
+     * signed-in state or overwrite the sign-out notice with
+     * "nothing was changed" — something WAS changed, locally and
+     * deliberately, and it stays changed. */
+    if (storedIdToken()) {
       authNotice =
         "Could not check your sign-in state just now — reload to " +
         "retry. Nothing was changed.";
       transientAuthNotice = true;
+    } else {
+      workspaceState = { ...workspaceState, authenticated: false };
+      if (!authNotice && workspaceState.auth_configured) {
+        authNotice =
+          "Could not check your sign-in state just now — you are " +
+          "viewing the public demo. Reload to retry.";
+        transientAuthNotice = true;
+      }
     }
   }
-  badge.textContent = workspaceState.authenticated
-    ? "Private workspace + public demo"
-    : workspaceState.auth_configured
-      ? "Public demo (read-only)"
-      : "Public demo";
-  $("export-button").hidden = !workspaceState.authenticated;
-  renderAuthArea();
+  renderWorkspaceChrome();
   scheduleTokenExpiry();
 }
 
 async function exportWorkspace() {
+  const generation = authGeneration;
   const response = await fetch("/api/v1/export", { headers: authHeaders() });
+  /* Signed out while the export was in flight (#104): do not hand
+   * the private export to whoever is at the browser now. */
+  if (generation !== authGeneration) return;
+  if (response.status === 401 && handleSessionRejected()) return;
   if (!response.ok) return;
-  const blob = new Blob([await response.text()], { type: "application/json" });
+  const exportText = await response.text();
+  if (generation !== authGeneration) return;
+  const blob = new Blob([exportText], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = "groundtruth-export.json";
@@ -879,10 +1027,13 @@ async function exportWorkspace() {
 }
 
 async function deleteDocument(doc) {
+  const generation = authGeneration;
   const response = await fetch(
     "/api/v1/documents/" + encodeURIComponent(doc.document_id),
     { method: "DELETE", headers: authHeaders() }
   );
+  if (generation !== authGeneration) return;
+  if (response.status === 401 && handleSessionRejected()) return;
   if (response.ok) {
     selectedDocuments.delete(doc.document_id);
     refreshDocuments();
@@ -902,9 +1053,17 @@ async function refreshDocuments() {
   errorLine.hidden = true;
   let lastError = null;
   for (let attempt = 1; attempt <= DOCUMENTS_FETCH_ATTEMPTS; attempt++) {
+    const generation = authGeneration;
     try {
       const sentToken = storedIdToken();
       const response = await fetch("/api/v1/documents", { headers: authHeaders() });
+      if (generation !== authGeneration || storedIdToken() !== sentToken) {
+        /* Issue #104: this list was fetched for the previous
+         * identity (sign-out/expiry landed mid-flight). Rendering
+         * it would put private documents back on screen; the
+         * refresh for the current identity owns the panel. */
+        return;
+      }
       if (
         response.status === 401 &&
         sentToken &&
@@ -925,9 +1084,14 @@ async function refreshDocuments() {
         continue;
       }
       if (!response.ok) throw new Error(await readErrorDetail(response));
-      renderDocuments(await response.json());
+      const documents = await response.json();
+      if (generation !== authGeneration || storedIdToken() !== sentToken) {
+        return;
+      }
+      renderDocuments(documents);
       return;
     } catch (err) {
+      if (generation !== authGeneration) return;
       lastError = err;
       if (attempt < DOCUMENTS_FETCH_ATTEMPTS) await sleep(DOCUMENTS_FETCH_RETRY_MS);
     }
@@ -993,6 +1157,7 @@ function showChosenFile() {
 }
 
 async function pollIngestion(documentId, uploadBody) {
+  const generation = authGeneration;
   let timer = null;
   let inFlight = false;
   let stopped = false;
@@ -1004,14 +1169,33 @@ async function pollIngestion(documentId, uploadBody) {
   };
   const tick = async () => {
     if (inFlight) return;
+    if (generation !== authGeneration) {
+      /* Signed out / account switched (#104): stop polling and
+       * never write the private filename back into the activity
+       * card for the next person at this browser. */
+      stop();
+      return;
+    }
     inFlight = true;
     try {
       const response = await fetch(
         "/api/v1/documents/" + encodeURIComponent(documentId) + "/ingestion",
         { headers: authHeaders() }
       );
+      if (generation !== authGeneration) {
+        stop();
+        return;
+      }
+      if (response.status === 401 && handleSessionRejected()) {
+        stop();
+        return;
+      }
       if (!response.ok) throw new Error(await readErrorDetail(response));
       const job = await response.json();
+      if (generation !== authGeneration) {
+        stop();
+        return;
+      }
       consecutiveFailures = 0;
       if (job.status === "succeeded") {
         stop();
@@ -1075,6 +1259,10 @@ async function pollIngestion(documentId, uploadBody) {
         );
       }
     } catch (err) {
+      if (generation !== authGeneration) {
+        stop();
+        return;
+      }
       consecutiveFailures += 1;
       if (consecutiveFailures >= INGESTION_STATUS_MAX_FAILURES) {
         stop();
@@ -1096,6 +1284,7 @@ async function pollIngestion(documentId, uploadBody) {
 }
 
 async function retryDocument(doc, button) {
+  const generation = authGeneration;
   const name = doc.filename || doc.title || "document";
   button.disabled = true;
   setUploadActivity("", "Retrying: " + name, "Resuming processing…", null);
@@ -1104,15 +1293,23 @@ async function retryDocument(doc, button) {
       "/api/v1/documents/" + encodeURIComponent(doc.document_id) + "/ingestion/retry",
       { method: "POST", headers: authHeaders() }
     );
+    if (generation !== authGeneration) return;
+    if (response.status === 401 && handleSessionRejected()) return;
     if (!response.ok) throw new Error(await readErrorDetail(response));
     const job = await response.json();
+    if (generation !== authGeneration) return;
     await refreshDocuments();
+    /* Sign-out during that refresh (#104 review): do not start a
+     * poll under the new identity that resurrects the activity
+     * card on the signed-out screen. */
+    if (generation !== authGeneration) return;
     await pollIngestion(doc.document_id, {
       filename: name,
       pages: doc.pages,
       chunks: job.chunks_total || doc.chunks_total,
     });
   } catch (err) {
+    if (generation !== authGeneration) return;
     setUploadActivity("alert", "Retry failed", err.message, null);
     await refreshDocuments();
   } finally {
@@ -1122,6 +1319,7 @@ async function retryDocument(doc, button) {
 
 async function handleUpload(event) {
   event.preventDefault();
+  const generation = authGeneration;
   const input = $("file-input");
   const button = $("upload-button");
   const result = $("upload-result");
@@ -1137,6 +1335,10 @@ async function handleUpload(event) {
   setUploadActivity("", "Uploading…", "Uploading and processing…", 0);
   try {
     const response = await fetch("/api/v1/documents", { method: "POST", body: formData, headers: authHeaders() });
+    /* Signed out mid-upload (#104): the stored/failed result names
+     * a private file — it must not reappear on the cleared screen. */
+    if (generation !== authGeneration) return;
+    if (response.status === 401 && handleSessionRejected()) return;
     if (!response.ok) {
       const rejection = await readUploadRejection(response);
       const error = new Error(rejection.reason);
@@ -1144,6 +1346,7 @@ async function handleUpload(event) {
       throw error;
     }
     const body = await response.json();
+    if (generation !== authGeneration) return;
     if (response.status === 202 || body.status === "processing") {
       // Large document (GT-11): ingestion continues in the background.
       // The button is re-enabled by the finally block; polling owns
@@ -1179,6 +1382,7 @@ async function handleUpload(event) {
     );
     await refreshDocuments();
   } catch (err) {
+    if (generation !== authGeneration) return;
     setUploadActivity("alert", err.title || "Upload failed", err.message, null);
     /* A failed/processing row may now exist in the library; show its
      * honest state there too instead of leaving the list stale. */
@@ -1541,6 +1745,7 @@ async function handleAsk(event) {
     return;
   }
   askInFlight = true;
+  const generation = authGeneration;
   /* Previous turn's evidence must not sit beside a new answer. */
   resetInspector();
   const { turnId, body } = appendTurn(question);
@@ -1560,12 +1765,17 @@ async function handleAsk(event) {
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(queryBody),
     });
+    /* Issue #104: sign-out/expiry during the search cleared the
+     * conversation; an answer (with private evidence) landing now
+     * must not render into the signed-out screen. */
+    if (generation !== authGeneration) return;
     if (!response.ok) {
       const error = new Error(await readErrorDetail(response));
       error.status = response.status;
       throw error;
     }
     const payload = await response.json();
+    if (generation !== authGeneration) return;
     clearChildren(body);
     const evidence = payload.evidence || [];
     if ((payload.decision === "ANSWERED" || payload.decision === "PARTIAL") && payload.answer) {
@@ -1732,6 +1942,8 @@ async function handleAsk(event) {
     renderEvidenceInto(evidenceSection, turnId, evidence);
     body.appendChild(evidenceSection);
   } catch (err) {
+    if (generation !== authGeneration) return;
+    if (err.status === 401 && handleSessionRejected()) return;
     clearChildren(body);
     body.appendChild(makeEl("div", "turn-error", "The question could not be answered: " + err.message));
     /* A scope rejection (unknown id / oversized selection) can mean

@@ -384,8 +384,12 @@ def test_ui_honest_workspace_affordances():
     assert 'id="export-button"' in html and "hidden" in html
     assert "/api/v1/workspaces" in js
     assert "authHeaders" in js
-    # No fake login button: sign-in is never offered as a dead control.
-    assert 'id="login' not in html and 'id="sign-in' not in html
+    # No fake login button: since #102 the sign-in area exists but
+    # starts hidden and is only unhidden when the server reports a
+    # configured Google sign-in (see test_gt102_browser_signin.py);
+    # it is never offered as a dead control.
+    assert 'id="login' not in html
+    assert 'id="auth-area" class="auth-area" hidden' in html
 
 
 def test_half_configured_oidc_fails_closed(client, monkeypatch):

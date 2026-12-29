@@ -34,6 +34,16 @@
     <div class="header-meta">
       <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light theme">Light theme</button>
       <span id="workspace-badge" class="workspace-badge">Public demo</span>
+      <!-- Browser sign-in (#102): hidden unless the server reports a
+           configured Google sign-in. The Google button is rendered
+           by Google Identity Services into the span; the status line
+           and sign-out are ours and never show token contents or
+           personal data. Unconfigured deployments see none of this. -->
+      <span id="auth-area" class="auth-area" hidden>
+        <span id="google-signin-button" class="google-signin-button"></span>
+        <span id="auth-status" class="auth-status" role="status"></span>
+        <button type="button" id="sign-out-button" class="theme-toggle" hidden>Sign out</button>
+      </span>
       <button type="button" id="export-button" class="theme-toggle" hidden>Export my documents</button>
       <span class="library-count"><span id="library-count">…</span> in evidence</span>
       <div class="status" title="Service status from /ready">
@@ -197,7 +207,7 @@
     </article>
     <article class="limitation">
       <h3>What it cannot do yet</h3>
-      <p>Scanned or image-only PDFs have no extractable text — OCR is deferred by decision. Semantic inversion (a genuine quote used to imply the opposite) is not checkable by the current gates. Private-workspace isolation is built and CI-proven with identity doubles, but live sign-in still needs the browser flow plus owner OIDC setup, so treat this demo as public and synthetic-only.</p>
+      <p>Scanned or image-only PDFs have no extractable text — OCR is deferred by decision. Semantic inversion (a genuine quote used to imply the opposite) is not checkable by the current gates. Private-workspace isolation and the browser sign-in flow are built and CI-proven with identity doubles, but live sign-in still needs the owner to register a Google sign-in client and configure the deployment, so treat this demo as public and synthetic-only until the sign-in button appears.</p>
     </article>
     <article class="limitation">
       <h3>Free-tier ceilings</h3>

@@ -65,7 +65,9 @@ def test_limitations_section_numbers_carry_caveats():
     # Pending gates stated, OCR deferred.
     assert "OCR is deferred by decision" in html
     assert "sign-in" in html.lower()
-    assert "still needs the browser flow" in html
+    # #102 built the browser flow; the pending gate is now the owner
+    # registering a Google client + configuring the deployment.
+    assert "still needs the owner to register a Google sign-in client" in html
 
 
 def test_landing_styles_use_owner_palettes_not_gold():

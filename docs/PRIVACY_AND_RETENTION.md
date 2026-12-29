@@ -22,20 +22,46 @@
 
 Sign-in is standard OIDC bearer-token verification against the
 provider's JWKS — no paid auth service, no secrets in the repo.
-To enable it, the owner creates a free OAuth/OIDC client with a
-provider (e.g. Google) and sets on the deployment:
+The browser flow (issue #102) is Google Identity Services: when the
+deployment is configured with the Google issuer, the server hands
+the UI the public client id via `/api/v1/workspaces`, the UI loads
+Google's sign-in script (only then — unconfigured deployments never
+contact Google and show no login control), and Google returns an ID
+token to a JavaScript callback. There is no client secret and no
+redirect endpoint in this flow; the client id is a public
+identifier, and the server verifies the token's signature, issuer,
+audience, and expiry on every API call.
 
-- `GT_OIDC_ISSUER` — provider issuer URL
-- `GT_OIDC_AUDIENCE` — the client id / audience tokens are issued for
+To enable live sign-in, the owner creates a free Google OAuth
+client (Google Cloud Console → Google Auth Platform → Clients →
+Create client → Application type **Web application**), adds the
+deployment origin as an **Authorized JavaScript origin**
+(`https://groundtruth-nf8i.onrender.com` for the public demo; no
+authorized redirect URI is needed for the callback flow), and sets
+on the deployment (Render → Environment):
+
+- `GT_OIDC_ISSUER` — `https://accounts.google.com`
+- `GT_OIDC_AUDIENCE` — the Google client id
+  (`<numbers>-<random>.apps.googleusercontent.com`)
 - `GT_OIDC_JWKS_URL` — optional; defaults to OIDC discovery
   (`<issuer>/.well-known/openid-configuration` -> `jwks_uri`)
 
-The web UI attaches an ID token from `sessionStorage`
-(`gt-id-token`) when a provider integration has stored one;
-completing the provider's browser sign-in flow (client id + redirect
-URI registration in the provider console) is the remaining owner
-step before live sign-in can be proven. Until then, isolation is
-proven locally/CI with identity doubles — sign-in is never faked.
+Do not put the Google client secret anywhere: this flow never uses
+it. Until the owner completes that step, live sign-in is not
+proven — isolation and the browser flow are proven locally/CI with
+identity doubles, and sign-in is never faked. A non-Google issuer
+keeps bearer-token verification but gets no browser flow.
+
+The web UI stores the ID token in `sessionStorage` (`gt-id-token`,
+tab-scoped: gone when the tab closes) and attaches it to API calls.
+Token contents are never rendered — no email, name, or picture; the
+signed-in state is a neutral line plus the server-driven workspace
+badge. Sign-out clears the token and returns to the read-only demo
+view; an expired or rejected token is cleared the same way, with a
+plain-words message. Sign-out ends the GroundTruth session only —
+it does not sign the browser out of Google itself, so on a shared
+device also sign out of Google (or close the tab, which drops the
+tab-scoped token).
 
 ## Third-party processing
 

@@ -151,12 +151,15 @@ manipulated into a shape the gates do not check.
   keep their text. Users must still check the output — a box that
   misses part of a secret does not redact it.
 - Forms fills AcroForm fields pdf-lib can read (text/checkbox/
-  radio/dropdown/option list); XFA forms and signature/button
-  fields are left unchanged and said so.
+  radio/dropdown/option list, first 200 shown); signature/button
+  fields are left unchanged and said so. XFA forms have no
+  AcroForm fields to list, so they report no fillable fields.
 - Compare and extract use the text layer only: scanned/image PDFs
   have nothing to compare or extract (OCR is slice 8d), layout and
   picture changes are not detected, and Markdown headings are a
   basic font-size guess with no table/column reconstruction.
+- Metadata edits write the Info dictionary and remove any XMP
+  metadata stream so old title/author values do not linger.
 - Scan needs a browser camera permission; without it, image
   upload is the fallback. No automatic edge detection or
   perspective correction yet.

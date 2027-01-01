@@ -311,7 +311,8 @@
       add(field("Image to place (for Image mode)", imgFile));
       add(field("Image width (% of page)", numberInput("opt-anno-imgw", 30, 5, 100, 1)));
       add(checkInput("opt-anno-all", "Put each new item on every page", false));
-      add(note("Pick a file, then click or drag on the page below. Items are flattened into the PDF when you save."));
+      add(note("Pick a file, then click or drag on the page below. Items are flattened into the PDF when you save. " +
+        "Covering words with an item does not remove them — use Redact PDF for that."));
     } else if (tool.id === "sign") {
       add(field("Signature from", selectInput("opt-sig-mode", [
         ["draw", "Draw it"], ["type", "Type it"], ["upload", "Upload an image"]], "draw")));
@@ -341,7 +342,8 @@
       add(note("Headings in the Markdown are a basic size-based guess; tables and columns " +
         "are not reconstructed. Scanned pages need OCR (a later slice)."));
     } else if (tool.id === "metadata") {
-      add(note("Current values appear below after you pick the file. Dates and page count are view-only."));
+      add(note("Current values appear below after you pick the file. Page count and creation date are view-only; " +
+        "saving updates the modification date and removes embedded XMP metadata so old values do not linger."));
     } else if (tool.id === "scan") {
       add(field("Page size", selectInput("opt-size",
         [["a4", "A4"], ["letter", "Letter"], ["a5", "A5"], ["fit", "Fit each photo"]], "a4")));
@@ -467,6 +469,7 @@
       state.sigPlacement = null;
       state.preparedKey = "";
     }
+    clearResult();
     renderFiles();
     prepareTool();
   }
@@ -509,18 +512,20 @@
           : entry.width + "×" + entry.height + " · " + fmtSize(entry.size)));
       var actions = el("span", "plm-file-actions");
       if (state.tool && state.tool.multiple) {
-        actions.appendChild(miniButton("↑", "Move " + entry.name + " up", index === 0, function () {
+        actions.appendChild(miniButton("↑", "Move " + entry.name + " up", index === 0 || state.running, function () {
           state.files = Core.moveItem(state.files, index, index - 1); renderFiles();
         }));
         actions.appendChild(miniButton("↓", "Move " + entry.name + " down",
-          index === state.files.length - 1, function () {
+          index === state.files.length - 1 || state.running, function () {
             state.files = Core.moveItem(state.files, index, index + 1); renderFiles();
           }));
       }
-      actions.appendChild(miniButton("Remove", "Remove " + entry.name, false, function () {
+      actions.appendChild(miniButton("Remove", "Remove " + entry.name, state.running, function () {
         state.files.splice(index, 1);
         if (state.tool.id === "organize") state.pageOrder = [];
+        clearResult();
         renderFiles();
+        prepareTool();
       }));
       li.appendChild(actions);
       fileList.appendChild(li);
@@ -666,6 +671,10 @@
    * vertical position; size from the text transform (for the basic
    * Markdown heading guess). Scanned pages yield no lines. */
   async function extractPages(entry, onPage) {
+    if (entry.pageCount > 500) {
+      throw plainError("This PDF has " + entry.pageCount + " pages. Text tools here handle " +
+        "at most 500 pages at a time — split it first, then extract each part.");
+    }
     var pdf = await openPdfJs(entry);
     try {
       var pages = [];
@@ -817,21 +826,28 @@
           svg.appendChild(line);
           overlay.appendChild(svg);
         } else if (anno.type === "image") {
-          var imgBox = overlayBox("plm-mark-image", anno);
+          var stageAspect = overlay.clientHeight
+            ? overlay.clientWidth / overlay.clientHeight : 0.7;
+          var imgBox = overlayBox("plm-mark-image",
+            { x: anno.x, y: anno.y, w: anno.w, h: anno.h * stageAspect });
           imgBox.appendChild(el("span", null, "image"));
           overlay.appendChild(imgBox);
         } else {
           var box = overlayBox(
             anno.type === "highlight" ? "plm-mark-highlight" : "plm-mark-rect", anno);
           if (anno.type === "rect") box.style.borderColor = anno.color;
+          if (anno.type === "highlight") box.style.background = anno.color + "59";
           overlay.appendChild(box);
         }
       });
     } else if (state.tool.id === "sign" && state.sigPlacement &&
         (state.sigPlacement.page === page || state.sigPlacement.page === 0)) {
       var widthPct = optNum("opt-sig-width", 32, 8, 90);
+      var sigAspect = overlay.clientHeight
+        ? overlay.clientWidth / overlay.clientHeight : 0.7;
       var sig = overlayBox("plm-mark-sig",
-        { x: state.sigPlacement.x, y: state.sigPlacement.y, w: widthPct / 100, h: 0.09 });
+        { x: state.sigPlacement.x, y: state.sigPlacement.y, w: widthPct / 100,
+          h: (widthPct / 100) * (200 / 640) * sigAspect });
       sig.appendChild(el("span", null, "signature here"));
       overlay.appendChild(sig);
     }
@@ -936,6 +952,13 @@
 
   async function finishStageGesture(start, end, points) {
     var page = state.stagePage;
+    var gestureTool = state.tool;
+    var gestureFile = state.files[0];
+    // Async work below (text probe, image decode) must not land
+    // on a different file/tool than the one gestured on.
+    function gestureStillValid() {
+      return state.tool === gestureTool && state.files[0] === gestureFile;
+    }
     if (state.tool.id === "redact") {
       var mark = Core.normalizeMark(start.x, start.y, end.x, end.y);
       if (!mark) { drawOverlay(); return; }
@@ -953,6 +976,10 @@
       return;
     }
     if (state.tool.id !== "edit") return;
+    if (state.annotations.length >= 200) {
+      showError("That is 200 added items already. Save this PDF, then edit the result if you need more.");
+      return;
+    }
     var type = opt("opt-anno-type");
     var color = opt("opt-anno-color") || "#d9483b";
     var size = optNum("opt-anno-size", 16, 6, 72);
@@ -968,6 +995,7 @@
         showError("That text has characters this tool cannot stamp yet — plain letters, numbers, and punctuation work.");
         return;
       }
+      if (!gestureStillValid()) return;
       state.annotations.push({ page: annoPage, type: "text", text: text,
         x: start.x, y: start.y, color: color, size: size });
     } else if (type === "rect" || type === "highlight") {
@@ -977,23 +1005,26 @@
         w: rect.w, h: rect.h, color: color, size: size });
     } else if (type === "draw") {
       if (points.length < 2) { drawOverlay(); return; }
-      var thinned = points.filter(function (_, i) { return i % 2 === 0 || i === points.length - 1; });
+      var stride = Math.max(1, Math.ceil(points.length / 400));
+      var thinned = points.filter(function (_, i) { return i % stride === 0 || i === points.length - 1; });
       state.annotations.push({ page: annoPage, type: "draw", points: thinned,
         color: color, size: Math.max(1, size / 8) });
     } else if (type === "image") {
       var fileInput = document.getElementById("opt-anno-image");
       var file = fileInput && fileInput.files && fileInput.files[0];
       if (!file) { showError("Choose the image to place first, then click on the page."); return; }
-      var bytes = new Uint8Array(await file.arrayBuffer());
-      var isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
-      var isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
-      if (!isPng && !isJpg) { showError("That image is not a JPG or PNG."); return; }
-      var bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-      var ratio = bitmap.height / bitmap.width;
-      bitmap.close();
+      var normalized;
+      try {
+        normalized = await normalizeImageFile(file, "placed");
+      } catch (err) {
+        showError(err.plain ? err.message : "That image could not be read.");
+        return;
+      }
+      if (!gestureStillValid()) return;
+      var ratio = normalized.height / normalized.width;
       var w = optNum("opt-anno-imgw", 30, 5, 100) / 100;
       state.annotations.push({ page: annoPage, type: "image", x: start.x, y: start.y,
-        w: w, h: w * ratio, bytes: bytes, imageType: isPng ? "png" : "jpg",
+        w: w, h: w * ratio, bytes: normalized.bytes, imageType: normalized.type,
         color: color, size: size });
     }
     showError("");
@@ -1053,6 +1084,43 @@
     host.appendChild(clear);
   }
 
+  /* Decode an uploaded image honouring EXIF orientation and
+   * re-encode it, so EXIF (GPS/device) never rides into the
+   * output PDF and rotated phone photos are not sideways.
+   * Same caps as the 8a image intake. Throws plain errors. */
+  async function normalizeImageFile(file, what) {
+    if (file.size > Core.MAX_FILE_BYTES) {
+      throw plainError("That " + what + " image is over 50 MB. Use a smaller image.");
+    }
+    var raw = new Uint8Array(await file.arrayBuffer());
+    var isPng = raw[0] === 0x89 && raw[1] === 0x50;
+    var isJpg = raw[0] === 0xff && raw[1] === 0xd8;
+    if (!isPng && !isJpg) throw plainError("That " + what + " image is not a JPG or PNG.");
+    var bitmap;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch (e) {
+      throw plainError("That " + what + " image could not be read. It may be damaged.");
+    }
+    if (bitmap.width > 12000 || bitmap.height > 12000 ||
+        bitmap.width * bitmap.height > 80000000) {
+      bitmap.close();
+      throw plainError("That " + what + " image is extremely large. Resize it smaller, then try again.");
+    }
+    var canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    var dims = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    var blob = await new Promise(function (resolve) {
+      canvas.toBlob(resolve, isPng ? "image/png" : "image/jpeg", 0.92);
+    });
+    if (!blob) throw plainError("That " + what + " image could not be prepared.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()),
+      type: isPng ? "png" : "jpg", width: dims.width, height: dims.height };
+  }
+
   /* Signature image bytes from the chosen mode. Throws plain errors. */
   async function signatureImage() {
     var mode = opt("opt-sig-mode");
@@ -1060,15 +1128,7 @@
       var fileInput = document.getElementById("opt-sig-file");
       var file = fileInput && fileInput.files && fileInput.files[0];
       if (!file) throw plainError("Choose a signature image first (JPG or PNG).");
-      var bytes = new Uint8Array(await file.arrayBuffer());
-      var isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
-      var isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
-      if (!isPng && !isJpg) throw plainError("That signature image is not a JPG or PNG.");
-      var bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-      var dims = { width: bitmap.width, height: bitmap.height };
-      bitmap.close();
-      return { bytes: bytes, type: isPng ? "png" : "jpg",
-        width: dims.width, height: dims.height };
+      return normalizeImageFile(file, "signature");
     }
     var canvas = document.createElement("canvas");
     canvas.width = 640;
@@ -1100,7 +1160,9 @@
   }
 
   /* ---------- scan: camera capture ---------- */
+  var cameraGeneration = 0;
   function stopCamera() {
+    cameraGeneration++;
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach(function (t) { t.stop(); });
       state.cameraStream = null;
@@ -1138,19 +1200,30 @@
         showError("This browser does not offer camera access here. You can still add photos or images above.");
         return;
       }
+      startBtn.disabled = true;
+      var generation = ++cameraGeneration;
       try {
-        state.cameraStream = await navigator.mediaDevices.getUserMedia({
+        var stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment" }, audio: false
         });
+        // Tool switched/closed (or camera stopped) while the
+        // permission prompt was up: never leave a live stream
+        // with no visible stop button.
+        if (generation !== cameraGeneration || !state.tool ||
+            state.tool.id !== "scan" || !video.isConnected) {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          return;
+        }
+        state.cameraStream = stream;
         video.srcObject = state.cameraStream;
         video.hidden = false;
         await video.play();
         captureBtn.disabled = false;
         stopBtn.disabled = false;
-        startBtn.disabled = true;
         setStatus("Camera on — frame the page, then Capture page. Video stays on your device.");
       } catch (err) {
         stopCamera();
+        startBtn.disabled = false;
         var name = String(err && err.name || "");
         showError(name === "NotAllowedError" || name === "SecurityError"
           ? "Camera permission was denied, so scanning by camera cannot start. Allow camera access in your browser settings, or add photos/images above instead."
@@ -1167,6 +1240,10 @@
         canvas.toBlob(resolve, "image/jpeg", 0.9);
       });
       if (!blob) { showError("That capture failed. Try again."); return; }
+      if (state.files.length >= 100) {
+        showError("That is 100 pages already — run the tool, then scan more into another PDF.");
+        return;
+      }
       var n = state.files.filter(function (f) { return f.captured; }).length + 1;
       state.files.push({
         name: "scan-page-" + n + ".jpg", size: blob.size, kind: "image",
@@ -1238,8 +1315,9 @@
       return;
     }
     host.appendChild(el("p", "plm-page-note",
-      fields.length + " fillable field(s) found. Type your answers, then run the tool."));
-    fields.forEach(function (pdfField, index) {
+      fields.length + " fillable field(s) found. Type your answers, then run the tool." +
+      (fields.length > 200 ? " Showing the first 200 fields." : "")));
+    fields.slice(0, 200).forEach(function (pdfField, index) {
       var kind = formFieldKind(pdfField);
       var name = pdfField.getName();
       var id = "plm-form-" + index;
@@ -1612,7 +1690,7 @@
               width: anno.w * visual.width, height: anno.h * visual.height,
               rotate: PDFLib.degrees(rotation) };
             if (anno.type === "highlight") {
-              opts.color = PDFLib.rgb(1, 0.85, 0.2);
+              opts.color = color;
               opts.opacity = 0.35;
             } else {
               opts.borderColor = color;
@@ -1687,11 +1765,17 @@
       var entry = state.files[0];
       var affected = Core.redactedPages(state.marks);
       if (!affected.length) throw plainError("Drag a box over the sensitive area first.");
+      if (affected.length > 100) {
+        throw plainError("That is " + affected.length + " pages to flatten. Redact at most " +
+          "100 marked pages at a time so your browser does not run out of memory.");
+      }
       var affectedSet = {};
       affected.forEach(function (p) { affectedSet[p] = true; });
       var src = await loadDoc(entry);
+      // Fresh document: original metadata (title included — it can
+      // itself be sensitive), outlines, and attachments do not
+      // carry into the redacted output.
       var out = await PDFLib.PDFDocument.create();
-      try { if (src.getTitle()) out.setTitle(src.getTitle()); } catch (e) { /* optional */ }
       var pdf = await openPdfJs(entry);
       try {
         for (var p = 1; p <= entry.pageCount; p++) {
@@ -1754,11 +1838,17 @@
             if (control.checked) box.check(); else box.uncheck();
             filled++;
           } else if (kind === "radio") {
-            if (control.value) { form.getRadioGroup(name).select(control.value); filled++; }
+            if (control.value) form.getRadioGroup(name).select(control.value);
+            else form.getRadioGroup(name).clear();
+            filled++;
           } else if (kind === "dropdown") {
-            if (control.value) { form.getDropdown(name).select(control.value); filled++; }
+            if (control.value) form.getDropdown(name).select(control.value);
+            else form.getDropdown(name).clear();
+            filled++;
           } else if (kind === "optionlist") {
-            if (control.value) { form.getOptionList(name).select(control.value); filled++; }
+            if (control.value) form.getOptionList(name).select(control.value);
+            else form.getOptionList(name).clear();
+            filled++;
           }
         } catch (e) {
           throw plainError("The field “" + name + "” would not accept that answer. " +
@@ -1847,6 +1937,9 @@
       doc.setSubject(opt("plm-meta-subject"));
       doc.setKeywords(Core.parseKeywords(opt("plm-meta-keywords")));
       doc.setModificationDate(new Date());
+      // Remove any XMP metadata stream so old title/author values
+      // cannot linger where readers look first.
+      try { doc.catalog.delete(PDFLib.PDFName.of("Metadata")); } catch (e) { /* none */ }
       await savePdf(doc, "-metadata", "Metadata saved.");
     },
     "scan": async function () {
@@ -1886,6 +1979,7 @@
     showError("");
     clearResult();
     state.running = true;
+    renderFiles();
     updateRunState();
     setProgress(0);
     setStatus("Working in your browser…");
@@ -1909,6 +2003,7 @@
     } finally {
       state.running = false;
       setProgress(null);
+      renderFiles();
       updateRunState();
     }
   });

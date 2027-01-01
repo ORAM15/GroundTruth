@@ -155,7 +155,13 @@ test("redact construction: affected page replaced by image-only page", async () 
       out.addPage(copied);
     }
   }
-  const saved = await PDFDocument.load(await out.save());
+  const outBytes = await out.save();
+  // The synthetic secret text must not survive anywhere in the
+  // output bytes (the browser E2E also verifies via pypdf text
+  // extraction that the marked page has no text layer and the
+  // unmarked page keeps its text).
+  assert.ok(!Buffer.from(outBytes).toString("latin1").includes("SecretDoc page 2"));
+  const saved = await PDFDocument.load(outBytes);
   assert.equal(saved.getPageCount(), 3);
   const contents = saved.getPage(1).node.Contents();
   assert.ok(contents, "redacted page has image content only");
@@ -212,4 +218,19 @@ test("copy pages sequence applied via copyPages", async () => {
   const copied = await out.copyPages(src, sequence.map((p) => p - 1));
   copied.forEach((p) => out.addPage(p));
   assert.equal((await PDFDocument.load(await out.save())).getPageCount(), 4);
+});
+
+test("forms: blank choice clears a pre-filled selection", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+  const form = doc.getForm();
+  const colour = form.createDropdown("colour");
+  colour.addOptions(["Red", "Blue"]);
+  colour.select("Blue");
+  colour.addToPage(page, { x: 50, y: 600, width: 160, height: 26 });
+  const bytes = await doc.save();
+  const cleared = await PDFDocument.load(bytes);
+  cleared.getForm().getDropdown("colour").clear();
+  const saved = await PDFDocument.load(await cleared.save());
+  assert.deepEqual(saved.getForm().getDropdown("colour").getSelected(), []);
 });

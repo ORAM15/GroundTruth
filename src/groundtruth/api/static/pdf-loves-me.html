@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="PDF loves me — free PDF tools inside GroundTruth that run entirely in your browser: merge, split, organize, rotate, image to PDF, PDF to JPG, page numbers, watermark, and crop. Your files never upload.">
+<title>PDF loves me — GroundTruth PDF tools</title>
+<script>
+/* Theme before first paint (no flash): saved choice wins, otherwise
+ * the operating system's prefers-color-scheme. */
+(function () {
+  var saved = null;
+  try { saved = window.localStorage.getItem("gt-theme"); } catch (e) { saved = null; }
+  var theme = saved === "dark" || saved === "light" ? saved
+    : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+        ? "light" : "dark");
+  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.style.backgroundColor = theme === "light" ? "#fbf9f5" : "#081425";
+  document.documentElement.style.colorScheme = theme;
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/pdf-loves-me.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GT</span>
+      <div>
+        <h1>PDF loves me</h1>
+        <p class="tagline">Everyday PDF tools, inside GroundTruth.</p>
+      </div>
+    </div>
+    <div class="header-meta">
+      <a class="theme-toggle plm-nav-link" href="/">Ask your documents</a>
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to light theme">Light theme</button>
+    </div>
+  </div>
+</header>
+
+<main class="plm-main">
+  <section class="plm-hero" aria-labelledby="plm-heading">
+    <p class="landing-eyebrow">PDF tools · no upload</p>
+    <h2 id="plm-heading" class="plm-title">Your files stay on your device.</h2>
+    <p class="plm-lede">Every tool on this page runs entirely in your browser. Nothing you pick here is uploaded to GroundTruth or anywhere else — close the tab and it is gone. That also means personal files are safe here, unlike the public Q&amp;A demo.</p>
+    <p class="plm-limits">Honest limits: up to 50 MB per file and 100 MB at a time (browser memory), password-protected PDFs cannot be opened yet, and very large documents may take a while. When something cannot be done, the tool says why in plain words.</p>
+  </section>
+
+  <section aria-labelledby="plm-tools-heading">
+    <h2 id="plm-tools-heading" class="plm-section-title">Choose a tool</h2>
+    <div id="tool-grid" class="plm-grid" role="list"></div>
+  </section>
+
+  <section id="tool-panel" class="plm-panel" aria-labelledby="tool-title" hidden>
+    <div class="plm-panel-head">
+      <div>
+        <h2 id="tool-title" class="plm-panel-title">Tool</h2>
+        <p id="tool-blurb" class="plm-panel-blurb"></p>
+      </div>
+      <button type="button" id="tool-close" class="theme-toggle">All tools</button>
+    </div>
+
+    <label class="dropzone plm-dropzone" id="plm-dropzone" for="plm-file-input">
+      <span class="dropzone-icon" aria-hidden="true">PDF</span>
+      <span id="plm-dropzone-text">Drop files here, or choose files</span>
+      <input type="file" id="plm-file-input" multiple>
+    </label>
+
+    <ul id="plm-file-list" class="plm-file-list"></ul>
+    <div id="plm-page-editor"></div>
+    <div id="plm-options" class="plm-options"></div>
+
+    <div class="plm-actions">
+      <button type="button" id="plm-run" class="plm-run" disabled>Run tool</button>
+      <span id="plm-status" class="plm-status" role="status" aria-live="polite"></span>
+    </div>
+    <div class="plm-progress" id="plm-progress" hidden>
+      <div class="plm-progress-bar" id="plm-progress-bar"></div>
+    </div>
+    <p id="plm-error" class="plm-error" role="alert" hidden></p>
+    <div id="plm-result" class="plm-result" hidden></div>
+  </section>
+
+  <section class="plm-note" aria-labelledby="plm-more-heading">
+    <h2 id="plm-more-heading" class="plm-section-title">More tools are on the way</h2>
+    <p>Edit, sign, protect, compress, Office conversions, OCR, and AI summary/translate are planned as the next PDF loves me slices. Until they land here, they are not claimed anywhere on this page.</p>
+    <p><a href="/">Back to GroundTruth Q&amp;A</a> · <a href="/privacy">Privacy</a></p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <p>PDF loves me tools process files locally in your browser using open-source libraries (pdf-lib, PDF.js) vendored with this site. <a href="/privacy">Privacy</a> · <a href="https://github.com/ORAM15/GroundTruth">Source on GitHub</a></p>
+</footer>
+
+<script src="/static/vendor/pdf-lib.min.js"></script>
+<script src="/static/pdf-tools-core.js"></script>
+<script src="/static/pdf-loves-me.js"></script>
+</body>
+</html>

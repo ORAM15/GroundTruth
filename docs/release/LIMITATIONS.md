@@ -114,6 +114,27 @@ manipulated into a shape the gates do not check.
 - **Titles** containing `, p.N:` cannot be cited unambiguously and
   abstain honestly rather than guess.
 
+## PDF loves me tools (issue #108, slice 8a)
+
+- Tools run in the browser only (files never upload); guards are
+  50 MB per file, 100 MB total, 2,000 pages, so very large documents
+  that server-side tools accept will be refused here in plain words.
+- Password-protected PDFs cannot be opened by these tools yet
+  (protect/unlock is a later slice); corrupt files get a plain-words
+  error, never a silent failure.
+- Crop trims the visible page box; content outside the crop box may
+  still exist in the file — crop is not redaction.
+- Watermark/page-number text uses a built-in font (plain letters,
+  numbers, punctuation); other scripts are refused honestly for now.
+- Copy-pages tools (merge/split/remove/organize) do not carry over
+  bookmarks/outlines, form fields, or document metadata.
+- PDF-to-JPG converts at most 200 pages per run and caps canvas
+  size; JPEG 2000/JBIG2 images may not render (optional WASM
+  decoders not vendored). Organize shows the first 200 pages for
+  reordering; all pages are still saved in order.
+- Edit/sign/protect/compress/Office/OCR/AI tools are later slices
+  (8b–8e) and are not claimed until they land with live proof.
+
 ## Ceilings (free tier, by design)
 
 Source: `docs/operations/PERF_COST_BUDGET.md`,

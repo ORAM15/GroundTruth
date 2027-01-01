@@ -101,20 +101,24 @@
   </section>
 
   <section class="privacy-card" aria-labelledby="privacy-pdf-loves-me">
-    <h3 id="privacy-pdf-loves-me">Most PDF loves me tools never upload; six are labelled as uploading</h3>
+    <h3 id="privacy-pdf-loves-me">Most PDF loves me tools never upload; the rest are labelled as uploading</h3>
     <p>The <a href="/pdf-loves-me">PDF loves me</a> tools (merge, split,
     organize, rotate, image to PDF, PDF to JPG, page numbers, watermark,
     crop, edit, sign, redact, fill forms, compare, extract text, metadata,
-    scan, copy pages) run entirely in your browser using open-source
+    scan, copy pages, OCR) run entirely in your browser using open-source
     libraries served with this site. Files you pick there are read and
     processed on your device only: they are not uploaded to GroundTruth,
     not stored, and not sent to any third party. Closing the tab discards
-    them. Six secure/optimize tools are different and are labelled as
-    uploading on their cards: protect, unlock, compress, repair,
-    PDF/A-style, and web to PDF send your file (and the password you
-    type, for protect/unlock) to GroundTruth, where it is processed in
-    memory for that one request and not stored — not in the database,
-    not on disk, and not in logs. Tool logs record only the tool name,
+    them. OCR downloads its engine and language data from this site on
+    first use; the scanned file itself stays on your device. The
+    uploading tools are labelled on their cards: protect, unlock,
+    compress, repair, PDF/A-style, web to PDF, the Office conversions
+    (Word/Excel/PowerPoint both ways), and HTML to PDF send your file
+    (and the password you type, where asked) to GroundTruth, where it
+    is processed in memory for that one request and not stored — not
+    in the database, not on disk, and not in logs. PDF to Word/Excel
+    (OCR) is a hybrid: OCR runs in your browser and only the extracted
+    text uploads, in memory, not stored; the scanned PDF never does. Tool logs record only the tool name,
     status, byte/page counts, and timing: never filenames, passwords,
     URLs, or document contents. Web to PDF fetches the public address
     you paste from the server; no cookies or login details are sent

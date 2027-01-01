@@ -1,10 +1,12 @@
-/* PDF loves me tools (issues #108/#110/#112). The organize/edit/
- * sign tools run in this tab with vendored pdf-lib / PDF.js and
- * never upload. The six secure/optimize tools (server: true)
- * upload the file to GroundTruth's in-memory endpoints — labelled
- * on their cards and panels — and that upload code is fenced
- * between the SERVER-TOOLS markers below so tests can pin that no
- * other tool can reach the network. User strings render via
+/* PDF loves me tools (issues #108/#110/#112/#114). Organize/edit/
+ * sign/OCR tools run in this tab with vendored pdf-lib / PDF.js /
+ * Tesseract.js and never upload the file. Secure/optimize and
+ * Office/HTML conversion tools (server: true) upload to
+ * GroundTruth's in-memory endpoints — labelled on their cards and
+ * panels — and that upload code is fenced between the SERVER-TOOLS
+ * markers below so tests can pin that no other tool can reach the
+ * network. (OCR-to-Word/Excel run OCR here, then upload only the
+ * extracted text; their cards say so.) User strings render via
  * textContent only. */
 (function () {
   "use strict";
@@ -75,7 +77,7 @@
       blurb: "See which lines of text were added or removed between two PDFs, page by page.",
       runLabel: "Compare PDFs" },
     { id: "extract-text", icon: "TEXT", name: "PDF to text / Markdown", kind: "pdf", multiple: false, min: 1,
-      blurb: "Pull the text layer out of a PDF as plain text or basic Markdown. Scanned pages with no text layer come out empty — OCR is a later slice.",
+      blurb: "Pull the text layer out of a PDF as plain text or basic Markdown. Scanned pages with no text layer come out empty — use OCR PDF for those.",
       runLabel: "Extract text" },
     { id: "metadata", icon: "META", name: "PDF metadata", kind: "pdf", multiple: false, min: 1,
       blurb: "View and edit the document title, author, subject, and keywords stored inside the PDF.",
@@ -103,7 +105,42 @@
       runLabel: "Make archival copy" },
     { id: "web-to-pdf", icon: "WEB→PDF", name: "Web to PDF", kind: "web", multiple: false, min: 0, server: true,
       blurb: "Turn a public web page into a basic text-layout PDF. Design, images, and login-only pages are not included.",
-      runLabel: "Convert page" }
+      runLabel: "Convert page" },
+    { id: "word-to-pdf", icon: "WORD→PDF", name: "Word to PDF", kind: "docx", multiple: false, min: 1, server: true,
+      blurb: "Convert a .docx with basic fidelity: headings, paragraphs, lists, tables, and images kept; exact layout and design are not.",
+      runLabel: "Convert to PDF" },
+    { id: "excel-to-pdf", icon: "XLS→PDF", name: "Excel to PDF", kind: "xlsx", multiple: false, min: 1, server: true,
+      blurb: "Each sheet becomes a table (basic fidelity). Formulas show last calculated values; charts and exact layout are not kept.",
+      runLabel: "Convert to PDF" },
+    { id: "powerpoint-to-pdf", icon: "PPT→PDF", name: "PowerPoint to PDF", kind: "pptx", multiple: false, min: 1, server: true,
+      blurb: "One page per slide with title, text, tables, and images (basic fidelity). Slide design and animations are not kept.",
+      runLabel: "Convert to PDF" },
+    { id: "office-to-pdf", icon: "OFFICE→PDF", name: "Office to PDF", kind: "office", multiple: false, min: 1, server: true,
+      blurb: "One intake for Word, Excel, or PowerPoint files — converted to PDF with basic fidelity, exact layout not kept.",
+      runLabel: "Convert to PDF" },
+    { id: "pdf-to-word", icon: "PDF→WORD", name: "PDF to Word", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "Rebuild headings, paragraphs, lists, and simple tables as .docx (basic fidelity). Scanned PDFs need the OCR version below.",
+      runLabel: "Convert to Word" },
+    { id: "pdf-to-excel", icon: "PDF→XLS", name: "PDF to Excel", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "One sheet per page; table-like rows split into columns (basic fidelity). Scanned PDFs need the OCR version below.",
+      runLabel: "Convert to Excel" },
+    { id: "pdf-to-powerpoint", icon: "PDF→PPT", name: "PDF to PowerPoint", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "One slide per page with a title and text bullets (basic fidelity). Exact layout, design, and images are not kept.",
+      runLabel: "Convert to PowerPoint" },
+    { id: "ocr-pdf", icon: "OCR", name: "OCR PDF", kind: "ocr", multiple: false, min: 1,
+      blurb: "Read scanned PDFs or images (English/Hindi) and make a searchable PDF plus a text file. Heavy one-time download (~7 MB) when you first run it.",
+      runLabel: "Run OCR" },
+    { id: "pdf-to-word-ocr", icon: "OCR→WORD", name: "PDF to Word (OCR)", kind: "ocr", multiple: false, min: 1, server: true,
+      badge: "OCR in your browser · extracted text uploads, not stored",
+      blurb: "For scanned PDFs: OCR reads the pages in your browser (heavy ~7 MB first download), then only the extracted text uploads to build the .docx. Basic fidelity.",
+      runLabel: "OCR, then convert" },
+    { id: "pdf-to-excel-ocr", icon: "OCR→XLS", name: "PDF to Excel (OCR)", kind: "ocr", multiple: false, min: 1, server: true,
+      badge: "OCR in your browser · extracted text uploads, not stored",
+      blurb: "For scanned PDFs: OCR reads the pages in your browser (heavy ~7 MB first download), then only the extracted text uploads to build the .xlsx. Basic fidelity.",
+      runLabel: "OCR, then convert" },
+    { id: "html-to-pdf", icon: "HTML→PDF", name: "HTML to PDF", kind: "html", multiple: false, min: 0, server: true,
+      blurb: "Paste HTML or upload an .html file for a clean text-layout PDF. Scripts never run and nothing is fetched from the web.",
+      runLabel: "Convert to PDF" }
   ];
 
   var state = {
@@ -184,8 +221,8 @@
     card.appendChild(el("span", "plm-card-name", tool.name));
     card.appendChild(el("span", "plm-card-blurb", tool.blurb));
     card.appendChild(el("span", "plm-card-badge" + (tool.server ? " plm-card-badge-server" : ""),
-      tool.server ? "Uploads to GroundTruth · in memory, not stored"
-                  : "Runs in your browser · no upload"));
+      tool.badge || (tool.server ? "Uploads to GroundTruth · in memory, not stored"
+                  : "Runs in your browser · no upload")));
     card.addEventListener("click", function () { selectTool(tool, true); });
     grid.appendChild(card);
   });
@@ -216,16 +253,35 @@
       c.setAttribute("aria-pressed", c.dataset.tool === tool.id ? "true" : "false");
     });
     title.textContent = tool.name;
-    blurb.textContent = tool.blurb + (tool.server
+    blurb.textContent = tool.blurb + (tool.badge
+      ? " The scanned file stays in your browser; only the text OCR extracts uploads, in memory, not stored."
+      : tool.server
       ? " This tool uploads your file to GroundTruth, where it is processed in memory and not stored."
       : " Files stay in your browser — nothing uploads.");
     dropzone.hidden = tool.kind === "web";
     runBtn.textContent = tool.runLabel;
-    input.accept = tool.kind === "image" ? "image/jpeg,image/png,.jpg,.jpeg,.png" : "application/pdf,.pdf";
+    var acceptByKind = {
+      image: "image/jpeg,image/png,.jpg,.jpeg,.png",
+      docx: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      xlsx: ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      pptx: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      office: ".docx,.xlsx,.pptx",
+      html: ".html,.htm,text/html",
+      ocr: "application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png"
+    };
+    input.accept = acceptByKind[tool.kind] || "application/pdf,.pdf";
     input.multiple = tool.multiple;
-    dropText.textContent = tool.kind === "image"
-      ? "Drop JPG or PNG images here, or choose images"
-      : (tool.multiple ? "Drop PDFs here, or choose PDFs" : "Drop a PDF here, or choose a PDF");
+    var dropByKind = {
+      image: "Drop JPG or PNG images here, or choose images",
+      docx: "Drop a Word .docx file here, or choose one",
+      xlsx: "Drop an Excel .xlsx file here, or choose one",
+      pptx: "Drop a PowerPoint .pptx file here, or choose one",
+      office: "Drop a Word, Excel, or PowerPoint file here, or choose one",
+      html: "Drop an .html file here, or choose one — or paste HTML below",
+      ocr: "Drop a scanned PDF or image here, or choose one"
+    };
+    dropText.textContent = dropByKind[tool.kind]
+      || (tool.multiple ? "Drop PDFs here, or choose PDFs" : "Drop a PDF here, or choose a PDF");
     buildOptions(tool);
     renderFiles();
     prepareTool();
@@ -373,7 +429,7 @@
         "and layout or picture changes are not detected."));
     } else if (tool.id === "extract-text") {
       add(note("Headings in the Markdown are a basic size-based guess; tables and columns " +
-        "are not reconstructed. Scanned pages need OCR (a later slice)."));
+        "are not reconstructed. Scanned pages need the OCR PDF tool."));
     } else if (tool.id === "metadata") {
       add(note("Current values appear below after you pick the file. Page count and creation date are view-only; " +
         "saving updates the modification date and removes embedded XMP metadata so old values do not linger."));
@@ -426,11 +482,45 @@
       add(note("Public pages only — private-network addresses are blocked, and pages " +
         "behind a login cannot be converted. The PDF keeps the text layout, not the design or images."));
     }
+    if (["word-to-pdf", "excel-to-pdf", "powerpoint-to-pdf", "office-to-pdf"].indexOf(tool.id) >= 0) {
+      add(note("Basic fidelity, honestly: text and structure (headings, paragraphs, lists, " +
+        "tables, slide text, images) are kept; exact layout, fonts, colours, and design are not. " +
+        "Macro-enabled files (.docm/.xlsm/.pptm) and older .doc/.xls/.ppt files are refused."));
+    } else if (["pdf-to-word", "pdf-to-excel", "pdf-to-powerpoint"].indexOf(tool.id) >= 0) {
+      add(field("Password (only if this PDF has one)",
+        passwordInput("opt-password", "current-password")));
+      add(note("Basic fidelity, honestly: the text layer is rebuilt as headings, paragraphs, " +
+        "lists, tables, or slides; exact layout, fonts, columns, and images are not kept. " +
+        "Scanned PDFs have no text layer — use the OCR versions instead."));
+    } else if (tool.kind === "ocr") {
+      add(field("OCR language", selectInput("opt-ocr-lang", [
+        ["eng", "English"], ["hin", "Hindi (हिन्दी)"],
+        ["eng+hin", "English + Hindi"]], "eng")));
+      add(field("Pages (blank = all, up to 30, or like 1-5)",
+        textInput("opt-pages", "All pages")));
+      add(note("Heads-up: the first OCR run downloads the OCR engine and language data " +
+        "(about 7 MB for English, more for Hindi) from GroundTruth, then reads pages on " +
+        "your device — the file itself never uploads. OCR is a best-effort reading: " +
+        "check names and numbers against the original. At most 30 pages per run."));
+    } else if (tool.id === "html-to-pdf") {
+      var htmlArea = el("textarea", "plm-extract");
+      htmlArea.id = "opt-html";
+      htmlArea.rows = 8;
+      htmlArea.placeholder = "<h1>Title</h1><p>Paste HTML here…</p>";
+      htmlArea.setAttribute("aria-label", "Paste HTML");
+      htmlArea.addEventListener("input", updateRunState);
+      add(field("Paste HTML (or upload an .html file above)", htmlArea));
+      add(note("Scripts never run, styles/images are not included, and nothing is fetched " +
+        "from the web — links and image addresses in the HTML are ignored."));
+    }
     if (tool.server) {
-      add(note("Upload notice: this tool sends your file" +
-        (tool.id === "web-to-pdf" ? " address" : " (and password, if typed)") +
+      add(note("Upload notice: this tool sends " +
+        (tool.badge ? "only the text OCR extracts in your browser"
+          : tool.id === "web-to-pdf" ? "the file address"
+          : tool.id === "html-to-pdf" ? "your HTML"
+          : "your file (and password, if typed)") +
         " to GroundTruth, where it is processed in memory and not stored. " +
-        "Every other PDF loves me tool runs in your browser with no upload."));
+        "Tools without an upload label run in your browser with no upload."));
     }
     if (tool.id === "forms" || tool.id === "metadata" || tool.id === "sign" || tool.id === "scan") {
       var dyn = el("div", "plm-dynamic");
@@ -483,7 +573,10 @@
       var file = incoming[i];
       try {
         var bytes = new Uint8Array(await file.arrayBuffer());
-        if (state.tool.kind === "image") {
+        var looksImage = (bytes[0] === 0x89 && bytes[1] === 0x50) ||
+          (bytes[0] === 0xff && bytes[1] === 0xd8);
+        if (state.tool.kind === "image" ||
+            (state.tool.kind === "ocr" && looksImage)) {
           var isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
           var isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
           if (!isPng && !isJpg) {
@@ -514,7 +607,39 @@
             width: bitmap.width, height: bitmap.height };
           bitmap.close();
           if (!state.tool.multiple) state.files = [entry]; else state.files.push(entry);
-        } else if (state.tool.server) {
+        } else if (["docx", "xlsx", "pptx", "office"].indexOf(state.tool.kind) >= 0) {
+          var ext = (file.name.split(".").pop() || "").toLowerCase();
+          if (["docm", "xlsm", "pptm"].indexOf(ext) >= 0) {
+            showError("“" + file.name + "” is macro-enabled. Save a macro-free copy " +
+              "(.docx/.xlsx/.pptx) and convert that instead.");
+            continue;
+          }
+          var wanted = state.tool.kind === "office"
+            ? ["docx", "xlsx", "pptx"] : [state.tool.kind];
+          if (wanted.indexOf(ext) < 0) {
+            showError("“" + file.name + "” is not a " +
+              wanted.map(function (e) { return "." + e; }).join(" / ") +
+              " file. Older .doc/.xls/.ppt files are not supported.");
+            continue;
+          }
+          if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+            showError("“" + file.name + "” does not look like a modern Office file.");
+            continue;
+          }
+          if (file.size > 25 * 1024 * 1024) {
+            showError("“" + file.name + "” is larger than the 25 MB server-tool limit.");
+            continue;
+          }
+          state.files = [{ file: file, name: file.name, size: file.size,
+            kind: "office", bytes: bytes, pageCount: 0 }];
+        } else if (state.tool.kind === "html") {
+          if (file.size > 2 * 1024 * 1024) {
+            showError("“" + file.name + "” is larger than the 2 MB HTML limit.");
+            continue;
+          }
+          state.files = [{ file: file, name: file.name, size: file.size,
+            kind: "html", bytes: bytes, pageCount: 0 }];
+        } else if (state.tool.server && state.tool.kind !== "ocr") {
           // Server tools must accept encrypted/damaged PDFs, so the
           // browser does not try to parse them here. Header + size
           // checks only; the server validates properly.
@@ -604,7 +729,9 @@
           ? (entry.pageCount
               ? entry.pageCount + (entry.pageCount === 1 ? " page" : " pages") + " · "
               : "") + fmtSize(entry.size)
-          : entry.width + "×" + entry.height + " · " + fmtSize(entry.size)));
+          : entry.kind === "image"
+          ? entry.width + "×" + entry.height + " · " + fmtSize(entry.size)
+          : fmtSize(entry.size)));
       var actions = el("span", "plm-file-actions");
       if (state.tool && state.tool.multiple) {
         actions.appendChild(miniButton("↑", "Move " + entry.name + " up", index === 0 || state.running, function () {
@@ -669,7 +796,9 @@
       if (state.tool.id === "redact" && Core.redactedPages(state.marks).length === 0) blocked = true;
       if (state.tool.id === "sign" && !state.sigPlacement) blocked = true;
     }
-    runBtn.disabled = state.running || !state.tool || state.files.length < state.tool.min || blocked;
+    runBtn.disabled = state.running || !state.tool ||
+      (state.files.length < state.tool.min &&
+        !(state.tool.id === "html-to-pdf" && opt("opt-html").trim())) || blocked;
     if (state.tool && state.files.length && state.files.length < state.tool.min) {
       setStatus("Add at least " + state.tool.min + " files for this tool.");
     } else if (!state.running) {
@@ -1547,7 +1676,13 @@
   async function runServerToolInner(toolId) {
     var entry = state.files[0];
     var response;
-    if (toolId === "web-to-pdf") {
+    if (toolId === "html-to-pdf" && opt("opt-html").trim()) {
+      response = await fetch("/api/v1/pdf-tools/html-to-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ html: opt("opt-html") })
+      });
+    } else if (toolId === "web-to-pdf") {
       var url = opt("opt-url").trim();
       if (!url) throw plainError("Paste a web address first, like https://example.com/article.");
       response = await fetch("/api/v1/pdf-tools/web-to-pdf", {
@@ -1557,7 +1692,9 @@
       });
     } else {
       var form = new FormData();
-      form.append("file", new Blob([entry.bytes], { type: "application/pdf" }), entry.name);
+      form.append("file", new Blob([entry.bytes],
+        { type: entry.kind === "pdf" ? "application/pdf" : "application/octet-stream" }),
+        entry.name);
       if (toolId === "protect") {
         var problem = Core.validateNewPassword(opt("opt-new-password"), opt("opt-confirm-password"));
         if (problem) throw plainError(problem);
@@ -1570,6 +1707,11 @@
       } else if (toolId === "compress") {
         form.append("level", opt("opt-level"));
         form.append("password", opt("opt-password"));
+      } else if (["pdf-to-word", "pdf-to-excel", "pdf-to-powerpoint"].indexOf(toolId) >= 0) {
+        form.append("password", opt("opt-password"));
+      } else if (["word-to-pdf", "excel-to-pdf", "powerpoint-to-pdf",
+                  "office-to-pdf", "html-to-pdf"].indexOf(toolId) >= 0) {
+        // File only; nothing else to send.
       } else {
         form.append("password", opt("opt-password"));
       }
@@ -1612,7 +1754,250 @@
     }
     showDownloads(downloads, noteText);
   }
+
+  /* OCR-to-Office: OCR ran in this tab; only the extracted text
+   * lines upload (in memory, not stored) to build the file. */
+  async function runOcrTextTool(toolId, pagesText, filename) {
+    var endpoint = toolId === "pdf-to-word-ocr" ? "ocr-to-word" : "ocr-to-excel";
+    var response = await fetch("/api/v1/pdf-tools/" + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pages: pagesText })
+    });
+    if (!response.ok) {
+      var detail = "";
+      try {
+        var payload = await response.json();
+        detail = payload && payload.detail ? String(payload.detail) : "";
+      } catch (e) { detail = ""; }
+      throw plainError(detail ||
+        "GroundTruth could not build that file from the OCR text. Nothing was stored.");
+    }
+    var blob = await response.blob();
+    var disposition = response.headers.get("Content-Disposition") || "";
+    var match = disposition.match(/filename="([^"]+)"/);
+    var noteText = (response.headers.get("X-GT-Note") || "Done.") +
+      " OCR ran in your browser; only the extracted text uploaded, in memory, not stored.";
+    showDownloads([{ blob: blob,
+      filename: match ? match[1] : "groundtruth-ocr-result" }], noteText);
+  }
+  /* Same-origin vendored font for the OCR text layer (not an
+   * upload; fenced here so every fetch stays in one place). */
+  async function fetchVendoredFont() {
+    var response = await fetch(
+      "/static/vendor/fonts/NotoSansDevanagari-Regular.ttf");
+    if (!response.ok) throw plainError("Font download failed.");
+    return response.arrayBuffer();
+  }
   /* SERVER-TOOLS-END */
+
+
+  /* ---------- OCR (issue #114, client-side Tesseract.js) ----------
+   * The engine + language data are vendored same-origin and loaded
+   * lazily on first OCR run (~7 MB English). The scanned file never
+   * uploads. WASM compilation needs the 'wasm-unsafe-eval' CSP
+   * allowance scoped to this page + the vendored tesseract assets. */
+  var tesseractPromise = null;
+  function loadScriptOnce(src) {
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement("script");
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = function () {
+        reject(plainError("The OCR engine could not be downloaded. " +
+          "Check your connection and try again."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  function loadTesseract() {
+    if (!tesseractPromise) {
+      tesseractPromise = loadScriptOnce("/static/vendor/tesseract/tesseract.min.js")
+        .then(function () {
+          if (!window.Tesseract) throw plainError("The OCR engine did not start.");
+          return window.Tesseract;
+        });
+    }
+    return tesseractPromise;
+  }
+  async function createOcrWorker(langs, onProgress) {
+    var Tesseract = await loadTesseract();
+    // Directory: the loader picks plain/SIMD/relaxed-SIMD LSTM
+    // core for this device (all three vendored, issue #114).
+    var core = "/static/vendor/tesseract";
+    return Tesseract.createWorker(langs, 1, {
+      workerPath: "/static/vendor/tesseract/worker.min.js",
+      corePath: core,
+      langPath: "/static/vendor/tesseract-lang",
+      gzip: true,
+      cacheMethod: "none",
+      workerBlobURL: false,
+      logger: function (m) {
+        if (onProgress && m && typeof m.progress === "number") {
+          onProgress(m.status || "", m.progress);
+        }
+      }
+    });
+  }
+  function ocrWords(data) {
+    var words = [];
+    function take(list) {
+      (list || []).forEach(function (w) {
+        if (w && w.text && w.bbox) {
+          words.push({ text: w.text, confidence: w.confidence || 0,
+            x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 });
+        }
+      });
+    }
+    if (data.words && data.words.length) take(data.words);
+    (data.blocks || []).forEach(function (block) {
+      (block.paragraphs || []).forEach(function (para) {
+        (para.lines || []).forEach(function (line) { take(line.words); });
+      });
+    });
+    return words;
+  }
+  /* OCR the chosen file. Returns [{text, lines, words, width, height,
+   * pageNumber}] with canvas pixel coordinates for word boxes. */
+  async function runOcr(entry) {
+    var langValue = opt("opt-ocr-lang") || "eng";
+    var langs = langValue.split("+");
+    var pagesWanted = null;
+    var pdf = null;
+    var jobs = [];
+    if (entry.kind === "image") {
+      jobs.push({ pageNumber: 1, keepCanvas: true, render: async function () {
+        var bitmap = await createImageBitmap(entry.file, { imageOrientation: "from-image" });
+        var scale = Math.min(1, 3500 / Math.max(bitmap.width, bitmap.height));
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        return { canvas: canvas, width: canvas.width * 72 / 200,
+          height: canvas.height * 72 / 200 };
+      } });
+    } else {
+      pagesWanted = selectedPages(entry.pageCount, false);
+      if (pagesWanted.length > 30) {
+        throw plainError("OCR handles at most 30 pages per run — name a range " +
+          "like 1-30, then run the rest separately.");
+      }
+      pdf = await openPdfJs(entry);
+      pagesWanted.forEach(function (pageNumber) {
+        jobs.push({ pageNumber: pageNumber, keepCanvas: false,
+          render: function () {
+            return renderPageCanvas(pdf, pageNumber, 2.8, 16000000);
+          } });
+      });
+    }
+    setStatus("Downloading the OCR engine (first run only, about 7 MB)…");
+    var worker = null;
+    try {
+      worker = await createOcrWorker(langs, function (status, progress) {
+        if (status.indexOf("recognizing") >= 0) return;
+        setStatus("Preparing OCR: " + status + "…");
+      });
+      var results = [];
+      for (var p = 0; p < jobs.length; p++) {
+        setStatus("Reading page " + jobs[p].pageNumber + " with OCR (" +
+          (p + 1) + " of " + jobs.length + ")…");
+        // One page at a time: render, recognise, release the canvas
+        // (retaining 30 full-page canvases can crash mobile tabs).
+        var rendered = await jobs[p].render();
+        var recognized = await worker.recognize(
+          rendered.canvas, {}, { text: true, blocks: true });
+        var data = recognized.data || {};
+        var text = (data.text || "").trim();
+        results.push({
+          pageNumber: jobs[p].pageNumber,
+          canvas: jobs[p].keepCanvas ? rendered.canvas : null,
+          canvasWidth: rendered.canvas.width,
+          canvasHeight: rendered.canvas.height,
+          pageWidth: rendered.width,
+          pageHeight: rendered.height,
+          text: text,
+          lines: text ? text.split(/\n+/).map(function (l) { return l.trim(); })
+            .filter(Boolean) : [],
+          words: ocrWords(data)
+        });
+        if (!jobs[p].keepCanvas) {
+          rendered.canvas.width = 0;
+          rendered.canvas.height = 0;
+        }
+        setProgress((p + 1) / jobs.length);
+        await tick();
+      }
+      return results;
+    } catch (err) {
+      if (err && err.plain) throw err;
+      throw plainError("OCR could not read this file. It may be too faint, " +
+        "too small, or in a language other than the one chosen. Nothing was uploaded.");
+    } finally {
+      if (worker) { try { await worker.terminate(); } catch (e) { /* done */ } }
+      if (pdf) { try { await pdf.destroy(); } catch (e) { /* done */ } }
+    }
+  }
+  /* Searchable PDF: original pages (or the image) plus an invisible
+   * text layer at each word's position, so search/copy work. */
+  async function buildSearchablePdf(entry, results) {
+    var out;
+    var byPage = {};
+    results.forEach(function (r) { byPage[r.pageNumber] = r; });
+    if (entry.kind === "image") {
+      out = await PDFLib.PDFDocument.create();
+      var blob = await new Promise(function (resolve) {
+        results[0].canvas.toBlob(resolve, "image/jpeg", 0.92);
+      });
+      var img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+      var page = out.addPage([results[0].pageWidth, results[0].pageHeight]);
+      page.drawImage(img, { x: 0, y: 0,
+        width: results[0].pageWidth, height: results[0].pageHeight });
+    } else {
+      out = await loadDoc(entry);
+    }
+    var font = await out.embedFont(PDFLib.StandardFonts.Helvetica);
+    var devaFont = null;
+    var needsDeva = results.some(function (r) {
+      return /[\u0900-\u097F]/.test(r.text);
+    });
+    if (needsDeva) {
+      try {
+        await loadScriptOnce("/static/vendor/fontkit.umd.min.js");
+        out.registerFontkit(window.fontkit);
+        var fontBytes = await fetchVendoredFont();
+        devaFont = await out.embedFont(fontBytes, { subset: true });
+      } catch (e) { devaFont = null; }
+    }
+    var placed = 0;
+    var skipped = 0;
+    results.forEach(function (result) {
+      var page = out.getPage(entry.kind === "image" ? 0 : result.pageNumber - 1);
+      var box = page.getCropBox();
+      var rotation = page.getRotation().angle || 0;
+      var visual = Core.visualSize(box, rotation);
+      var scaleX = visual.width / result.canvasWidth;
+      var scaleY = visual.height / result.canvasHeight;
+      result.words.forEach(function (word) {
+        if (word.confidence && word.confidence < 30) return;
+        var isDeva = /[\u0900-\u097F]/.test(word.text);
+        var useFont = isDeva && devaFont ? devaFont : font;
+        try { useFont.encodeText(word.text); } catch (e) { skipped++; return; }
+        var size = Math.max(4, (word.y1 - word.y0) * scaleY * 0.9);
+        var nx = word.x0 / result.canvasWidth;
+        var ny = word.y1 / result.canvasHeight;
+        var point = Core.normToPdf(nx, ny, box, rotation);
+        try {
+          page.drawText(word.text, {
+            x: point.x, y: point.y, size: size, font: useFont,
+            opacity: 0, rotate: PDFLib.degrees(rotation)
+          });
+          placed++;
+        } catch (e) { skipped++; }
+      });
+    });
+    return { doc: out, placed: placed, skipped: skipped };
+  }
 
   var RUNNERS = {
     "merge": async function () {
@@ -2076,7 +2461,7 @@
           ? "Compared: " + result.added + " line(s) added, " + result.removed +
             " removed, " + result.changedPages + " page(s) changed."
           : "Neither PDF has a text layer (they may be scans), so there is no text to compare. " +
-            "OCR is a later slice.",
+            "Use the OCR PDF tool for scanned pages.",
         pre);
     },
     "extract-text": async function () {
@@ -2085,7 +2470,7 @@
       var lineCount = pages.reduce(function (s, pg) { return s + pg.lines.length; }, 0);
       if (!lineCount) {
         throw plainError("This PDF has no text layer to extract — it is probably scanned images. " +
-          "OCR is planned as a later slice.");
+          "Use the OCR PDF tool to read scanned pages.");
       }
       var text = Core.textFromPages(pages);
       var markdown = Core.markdownFromPages(pages);
@@ -2159,6 +2544,59 @@
       await copyPagesInto(out, entry, sequence, function (d, t) { setProgress(d / t); });
       await savePdf(out, "-copied",
         "Copied page(s) " + selected.join(", ") + " — now " + sequence.length + " pages.");
+    },
+    "word-to-pdf": function () { return runServerTool("word-to-pdf"); },
+    "excel-to-pdf": function () { return runServerTool("excel-to-pdf"); },
+    "powerpoint-to-pdf": function () { return runServerTool("powerpoint-to-pdf"); },
+    "office-to-pdf": function () { return runServerTool("office-to-pdf"); },
+    "pdf-to-word": function () { return runServerTool("pdf-to-word"); },
+    "pdf-to-excel": function () { return runServerTool("pdf-to-excel"); },
+    "pdf-to-powerpoint": function () { return runServerTool("pdf-to-powerpoint"); },
+    "html-to-pdf": function () { return runServerTool("html-to-pdf"); },
+    "ocr-pdf": async function () {
+      var entry = state.files[0];
+      var results = await runOcr(entry);
+      var totalLines = results.reduce(function (n, r) { return n + r.lines.length; }, 0);
+      if (!totalLines) {
+        throw plainError("OCR found no readable text. Try a sharper scan, " +
+          "a larger image, or the other language. Nothing was uploaded.");
+      }
+      var built = await buildSearchablePdf(entry, results);
+      var bytes = await built.doc.save();
+      var text = results.map(function (r) {
+        return "--- Page " + r.pageNumber + " ---\n" + r.text;
+      }).join("\n\n") + "\n";
+      var wrap = el("div", "plm-extract-wrap");
+      var area = el("textarea", "plm-extract");
+      area.readOnly = true;
+      area.rows = 10;
+      area.value = text;
+      area.setAttribute("aria-label", "OCR text");
+      wrap.appendChild(area);
+      showDownloads([
+        { blob: new Blob([bytes], { type: "application/pdf" }),
+          filename: outputName("-searchable", ".pdf"),
+          label: "Download searchable PDF" },
+        { blob: new Blob([text], { type: "text/plain" }),
+          filename: outputName("-ocr-text", ".txt"),
+          label: "Download OCR text" }
+      ], "OCR read " + totalLines + " line(s) from " + results.length +
+        " page(s) in your browser — nothing was uploaded. The searchable PDF " +
+        "keeps the original pages with an invisible text layer (" + built.placed +
+        " words placed" + (built.skipped ? ", " + built.skipped + " skipped" : "") +
+        "). OCR can misread names and numbers — check against the original.", wrap);
+    },
+    "pdf-to-word-ocr": async function () {
+      var entry = state.files[0];
+      var results = await runOcr(entry);
+      await runOcrTextTool("pdf-to-word-ocr",
+        results.map(function (r) { return r.lines; }), entry.name);
+    },
+    "pdf-to-excel-ocr": async function () {
+      var entry = state.files[0];
+      var results = await runOcr(entry);
+      await runOcrTextTool("pdf-to-excel-ocr",
+        results.map(function (r) { return r.lines; }), entry.name);
     },
     "protect": function () { return runServerTool("protect"); },
     "unlock": function () { return runServerTool("unlock"); },

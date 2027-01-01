@@ -56,10 +56,33 @@ def test_8b_tool_catalogue_present():
         assert tool in body, tool
 
 
+
+def _outside_server_tools(script: str) -> str:
+    """Issue #112: upload code is fenced between SERVER-TOOLS
+    markers; everything outside must stay no-network (tool-scoped
+    pin, equal strength to the original blanket pin)."""
+    begin = script.index("SERVER-TOOLS-BEGIN")
+    end = script.index("SERVER-TOOLS-END")
+    assert begin < end
+    inside = script[begin:end]
+    # Inside the fence: same-origin tool endpoints only.
+    assert 'fetch("/api/v1/pdf-tools/' in inside
+    for forbidden in ("XMLHttpRequest", "sendBeacon", "WebSocket"):
+        assert forbidden not in inside, forbidden
+    # Every fetch target inside the fence is a same-origin tool path.
+    import re
+
+    targets = re.findall(r'fetch\("([^"]+)"', inside)
+    assert targets and all(t.startswith("/api/v1/pdf-tools/") for t in targets)
+    return script[:begin] + script[end:]
+
 def test_tools_still_never_upload_and_render_via_textcontent():
     body = script()
+    # Tool-scoped since #112: only the fenced server-tool runner may
+    # touch the network; the 8a/8b tools still cannot.
+    outside = _outside_server_tools(body)
     for forbidden in ("fetch(", "XMLHttpRequest", "sendBeacon", "FormData", "WebSocket"):
-        assert forbidden not in body, forbidden
+        assert forbidden not in outside, forbidden
     assert "innerHTML" not in body
     core = (STATIC / "pdf-tools-core.js").read_text(encoding="utf-8")
     assert "innerHTML" not in core
@@ -85,7 +108,7 @@ def test_honest_labels_in_ui_copy():
     # Page copy about later slices no longer claims 8b tools.
     page = (STATIC / "pdf-loves-me.html").read_text(encoding="utf-8")
     assert "Edit, sign, protect" not in page
-    assert "Protect/unlock, compress, Office conversions, OCR" in page
+    assert "Office conversions, OCR, and AI summary/translate" in page
 
 
 def test_csp_unchanged_no_new_allowances(client):
@@ -104,11 +127,11 @@ def test_csp_unchanged_no_new_allowances(client):
 
 def test_privacy_and_limitations_docs_cover_8b(client):
     privacy = client.get("/privacy").text
-    assert "PDF loves me tools never upload your files" in privacy
+    assert "Most PDF loves me tools never upload" in privacy
     assert "camera" in privacy.lower()
     assert "signature" in privacy.lower()
     retention = (ROOT / "docs" / "PRIVACY_AND_RETENTION.md").read_text(encoding="utf-8")
-    assert "issues #108, #110" in retention
+    assert "issues #108, #110, #112" in retention
     assert "visual e-signature images, not" in retention
     limitations = (ROOT / "docs" / "release" / "LIMITATIONS.md").read_text(encoding="utf-8")
     assert "PDF loves me edit & sign tools (issue #110, slice 8b)" in limitations

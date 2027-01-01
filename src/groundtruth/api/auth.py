@@ -328,6 +328,18 @@ def check_write_rate(key: str, *, now: float | None = None) -> bool:
     return _check_rate("write:" + key, _rate_limit(), _rate_window(), now)
 
 
+def check_pdf_tool_rate(key: str, *, now: float | None = None) -> bool:
+    """PDF loves me server-tool budget (issue #112): protect/unlock/
+    compress/repair/PDF-A-style/web-to-PDF do real CPU work (and one
+    fetches a URL), so anonymous use is bounded per caller. Default
+    20/min, env-tunable."""
+    try:
+        limit = max(1, int(os.getenv("GT_PDF_TOOL_RATE_LIMIT", "20")))
+    except ValueError:
+        limit = 20
+    return _check_rate("pdftool:" + key, limit, _rate_window(), now)
+
+
 def check_query_rate(key: str, *, now: float | None = None) -> bool:
     """Query budget: embedding+generation cost per question makes an
     unlimited query endpoint a quota-exhaustion surface even though

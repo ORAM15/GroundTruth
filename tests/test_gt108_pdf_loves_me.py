@@ -49,7 +49,7 @@ def test_pdf_loves_me_route_serves_page_with_privacy_property(client):
     body = response.text
     assert "PDF loves me" in body
     assert "Your files stay on your device" in body
-    assert "nothing you pick here is uploaded" in body.lower()
+    assert "most tools on this page run entirely in your browser" in body.lower()
     # Vendored assets only — no CDN scripts/styles on this page.
     assert "/static/vendor/pdf-lib.min.js" in body
     assert "/static/pdf-tools-core.js" in body
@@ -109,11 +109,34 @@ def test_vendored_libraries_and_licences_present(client):
     )
 
 
+
+def _outside_server_tools(script: str) -> str:
+    """Issue #112: upload code is fenced between SERVER-TOOLS
+    markers; everything outside must stay no-network (tool-scoped
+    pin, equal strength to the original blanket pin)."""
+    begin = script.index("SERVER-TOOLS-BEGIN")
+    end = script.index("SERVER-TOOLS-END")
+    assert begin < end
+    inside = script[begin:end]
+    # Inside the fence: same-origin tool endpoints only.
+    assert 'fetch("/api/v1/pdf-tools/' in inside
+    for forbidden in ("XMLHttpRequest", "sendBeacon", "WebSocket"):
+        assert forbidden not in inside, forbidden
+    # Every fetch target inside the fence is a same-origin tool path.
+    import re
+
+    targets = re.findall(r'fetch\("([^"]+)"', inside)
+    assert targets and all(t.startswith("/api/v1/pdf-tools/") for t in targets)
+    return script[:begin] + script[end:]
+
 def test_tools_never_upload_and_render_via_textcontent():
     script = (STATIC / "pdf-loves-me.js").read_text(encoding="utf-8")
-    # The privacy property at code level: no network send primitives.
+    # The privacy property at code level, tool-scoped since #112:
+    # outside the fenced server-tool runner there are still no
+    # network send primitives at all.
+    outside = _outside_server_tools(script)
     for forbidden in ("fetch(", "XMLHttpRequest", "sendBeacon", "FormData", "WebSocket"):
-        assert forbidden not in script, forbidden
+        assert forbidden not in outside, forbidden
     # User strings (filenames, watermark text) never become markup.
     assert "innerHTML" not in script
     core = (STATIC / "pdf-tools-core.js").read_text(encoding="utf-8")
@@ -131,7 +154,7 @@ def test_index_links_to_pdf_loves_me(client):
 
 def test_privacy_and_limitations_docs_cover_in_browser_tools(client):
     privacy = client.get("/privacy").text
-    assert "PDF loves me tools never upload your files" in privacy
+    assert "Most PDF loves me tools never upload" in privacy
     assert "not uploaded to GroundTruth" in privacy
     retention = (ROOT / "docs" / "PRIVACY_AND_RETENTION.md").read_text(encoding="utf-8")
     assert "never uploaded to this" in retention

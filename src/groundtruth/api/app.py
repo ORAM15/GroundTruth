@@ -14,17 +14,20 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     FastAPI,
+    Form,
     HTTPException,
     Request,
     UploadFile,
 )
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from groundtruth.api import pdf_tools_server
 from groundtruth.api.auth import (
     ANONYMOUS,
     PUBLIC_WORKSPACE_ID,
@@ -32,6 +35,7 @@ from groundtruth.api.auth import (
     AuthUnavailable,
     Principal,
     auth_misconfigured,
+    check_pdf_tool_rate,
     check_query_rate,
     check_write_rate,
     configured_verifier,
@@ -536,12 +540,252 @@ def privacy() -> FileResponse:
 
 @app.get("/pdf-loves-me")
 def pdf_loves_me() -> FileResponse:
-    """PDF loves me tools (issues #108/#110): organize, edit, sign,
-    redact, forms, compare, extract, metadata, scan, and copy tools,
-    all running in the browser with vendored pdf-lib/PDF.js. Files
-    picked there never reach this server; the route only serves the
-    static page."""
+    """PDF loves me tools (issues #108/#110/#112): organize, edit,
+    sign, redact, forms, compare, extract, metadata, scan, and copy
+    tools run in the browser with vendored pdf-lib/PDF.js and never
+    reach this server. The six secure/optimize tools (protect,
+    unlock, compress, repair, PDF/A-style, web-to-PDF) call the
+    in-memory endpoints below and are labelled as uploading in the
+    UI and on /privacy."""
     return FileResponse(STATIC_DIR / "pdf-loves-me.html", media_type="text/html")
+
+
+# --- PDF loves me server tools (issue #112) -----------------------
+# In-memory only: the file and any password live for one request,
+# are never stored, and are never logged. Observability is the same
+# allowlist style as #92: tool name, status, byte/page counts, ms.
+# No filename, password, URL, or document text in logs.
+
+
+def _pdf_tool_rate_guard(request: Request) -> None:
+    key = pdf_tools_server.caller_rate_key(
+        request.headers.get("x-forwarded-for"),
+        request.client.host if request.client else None,
+    )
+    if not check_pdf_tool_rate(key):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many tool runs in a short time. Wait a minute and try again.",
+        )
+
+
+def _pdf_tool_response(
+    tool: str,
+    result: pdf_tools_server.ToolResult,
+    *,
+    download_name: str,
+    started: float,
+    input_bytes: int,
+) -> Response:
+    import json as _json
+
+    logger.info(
+        "pdf_tool_observability %s",
+        _json.dumps(
+            {
+                "event": "pdf_tool",
+                "tool": tool,
+                "status_code": 200,
+                "input_bytes": input_bytes,
+                "output_bytes": len(result.data),
+                "pages": result.pages,
+                "total_ms": round((time.perf_counter() - started) * 1000, 1),
+            },
+            sort_keys=True,
+        ),
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{download_name}"',
+        "Cache-Control": "no-store",
+        "X-GT-Pages": str(result.pages),
+        "X-GT-Note": result.note.encode("ascii", "replace").decode("ascii")[:500],
+    }
+    for key, value in result.extra.items():
+        headers["X-GT-" + key.replace("_", "-").title()] = str(value)[:200]
+    return Response(
+        content=result.data, media_type="application/pdf", headers=headers
+    )
+
+
+def _pdf_tool_error(tool: str, exc: pdf_tools_server.ToolError, started: float) -> JSONResponse:
+    import json as _json
+
+    logger.info(
+        "pdf_tool_observability %s",
+        _json.dumps(
+            {
+                "event": "pdf_tool",
+                "tool": tool,
+                "status_code": exc.status,
+                "total_ms": round((time.perf_counter() - started) * 1000, 1),
+            },
+            sort_keys=True,
+        ),
+    )
+    return JSONResponse(
+        status_code=exc.status,
+        content={"detail": exc.message},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def _read_tool_upload(file: UploadFile) -> bytes:
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise pdf_tools_server.ToolError(
+            "This file is larger than the 25 MB server-tool limit.", 413
+        )
+    if not data:
+        raise pdf_tools_server.ToolError("That file is empty.", 400)
+    return data
+
+
+def _tool_download_name(original: str | None, suffix: str) -> str:
+    stem = Path(original or "document.pdf").stem
+    stem = "".join(c if c.isalnum() or c in "-_ " else "-" for c in stem).strip()
+    return f"{(stem or 'document')[:80]}-{suffix}.pdf"
+
+
+@app.post("/api/v1/pdf-tools/protect")
+async def pdf_tool_protect(
+    request: Request,
+    file: UploadFile,
+    password: str = Form(...),
+    current_password: str = Form(""),
+    allow_print: bool = Form(True),
+    allow_copy: bool = Form(True),
+):
+    started = time.perf_counter()
+    _pdf_tool_rate_guard(request)
+    try:
+        data = await _read_tool_upload(file)
+        result = await run_in_threadpool(pdf_tools_server.protect_pdf, 
+            data,
+            password=password,
+            current_password=current_password,
+            allow_print=allow_print,
+            allow_copy=allow_copy,
+        )
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("protect", exc, started)
+    return _pdf_tool_response(
+        "protect",
+        result,
+        download_name=_tool_download_name(file.filename, "protected"),
+        started=started,
+        input_bytes=len(data),
+    )
+
+
+@app.post("/api/v1/pdf-tools/unlock")
+async def pdf_tool_unlock(
+    request: Request,
+    file: UploadFile,
+    password: str = Form(...),
+):
+    started = time.perf_counter()
+    _pdf_tool_rate_guard(request)
+    try:
+        data = await _read_tool_upload(file)
+        result = await run_in_threadpool(pdf_tools_server.unlock_pdf, data, password=password)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("unlock", exc, started)
+    return _pdf_tool_response(
+        "unlock",
+        result,
+        download_name=_tool_download_name(file.filename, "unlocked"),
+        started=started,
+        input_bytes=len(data),
+    )
+
+
+@app.post("/api/v1/pdf-tools/compress")
+async def pdf_tool_compress(
+    request: Request,
+    file: UploadFile,
+    level: str = Form("balanced"),
+    password: str = Form(""),
+):
+    started = time.perf_counter()
+    _pdf_tool_rate_guard(request)
+    try:
+        data = await _read_tool_upload(file)
+        result = await run_in_threadpool(pdf_tools_server.compress_pdf, data, level=level, password=password)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("compress", exc, started)
+    return _pdf_tool_response(
+        "compress",
+        result,
+        download_name=_tool_download_name(file.filename, "compressed"),
+        started=started,
+        input_bytes=len(data),
+    )
+
+
+@app.post("/api/v1/pdf-tools/repair")
+async def pdf_tool_repair(
+    request: Request,
+    file: UploadFile,
+    password: str = Form(""),
+):
+    started = time.perf_counter()
+    _pdf_tool_rate_guard(request)
+    try:
+        data = await _read_tool_upload(file)
+        result = await run_in_threadpool(pdf_tools_server.repair_pdf, data, password=password)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("repair", exc, started)
+    return _pdf_tool_response(
+        "repair",
+        result,
+        download_name=_tool_download_name(file.filename, "repaired"),
+        started=started,
+        input_bytes=len(data),
+    )
+
+
+@app.post("/api/v1/pdf-tools/pdfa-style")
+async def pdf_tool_pdfa_style(
+    request: Request,
+    file: UploadFile,
+    password: str = Form(""),
+):
+    started = time.perf_counter()
+    _pdf_tool_rate_guard(request)
+    try:
+        data = await _read_tool_upload(file)
+        title = Path(file.filename or "").stem.replace("-", " ").replace("_", " ")
+        result = await run_in_threadpool(pdf_tools_server.pdfa_style_pdf, data, password=password, title=title)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("pdfa-style", exc, started)
+    return _pdf_tool_response(
+        "pdfa-style",
+        result,
+        download_name=_tool_download_name(file.filename, "pdfa-style"),
+        started=started,
+        input_bytes=len(data),
+    )
+
+
+class WebToPdfRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+@app.post("/api/v1/pdf-tools/web-to-pdf")
+async def pdf_tool_web_to_pdf(request: Request, payload: WebToPdfRequest):
+    started = time.perf_counter()
+    _pdf_tool_rate_guard(request)
+    try:
+        result = await run_in_threadpool(pdf_tools_server.web_to_pdf, payload.url)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("web-to-pdf", exc, started)
+    return _pdf_tool_response(
+        "web-to-pdf",
+        result,
+        download_name="web-page.pdf",
+        started=started,
+        input_bytes=0,
+    )
 
 
 @app.get("/health")

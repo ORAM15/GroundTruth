@@ -58,6 +58,13 @@
 }
 .plm-card-name { font-family: var(--font-serif); font-size: 1.2rem; font-weight: 600; }
 .plm-card-blurb { color: var(--muted); font-size: 0.92rem; line-height: 1.45; }
+.plm-card-badge {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--verified-text, var(--muted));
+  justify-self: start;
+}
+.plm-card-badge-server { color: var(--decline-text, var(--muted)); }
 
 .plm-panel {
   background: var(--zone-conversation);

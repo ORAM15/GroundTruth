@@ -108,21 +108,24 @@ def test_honest_labels_in_ui_copy():
     # Page copy about later slices no longer claims 8b tools.
     page = (STATIC / "pdf-loves-me.html").read_text(encoding="utf-8")
     assert "Edit, sign, protect" not in page
-    assert "Office conversions, OCR, and AI summary/translate" in page
+    assert "AI summary/translate and tool workflows" in page
 
 
 def test_csp_unchanged_no_new_allowances(client):
     csp = client.get("/pdf-loves-me").headers["content-security-policy"]
     assert "worker-src 'self';" in csp
     assert "unsafe-inline" not in csp
-    assert "unsafe-eval" not in csp
+    # Issue #114: OCR WASM needs 'wasm-unsafe-eval' on this page
+    # only; plain 'unsafe-eval' stays banned everywhere.
+    assert "'unsafe-eval'" not in csp
+    assert "'wasm-unsafe-eval'" in csp
     assert "default-src 'self'" in csp
     assert "object-src 'none'" in csp
     # No media-src/blob loosening was needed for camera srcObject
     # or blob downloads; pin that so a future change is conscious.
     assert "media-src" not in csp
     assert "blob:" not in csp
-    assert client.get("/").headers["content-security-policy"] == csp
+    assert "wasm-unsafe-eval" not in client.get("/").headers["content-security-policy"]
 
 
 def test_privacy_and_limitations_docs_cover_8b(client):

@@ -347,7 +347,8 @@ def test_ui_catalogue_labels_and_honest_copy(client):
         "Web to PDF",
     ):
         assert tool in script, tool
-    assert script.count("server: true,") == 6
+    # 6 secure/optimize (8c) + 10 Office/HTML/OCR-text (8d, #114).
+    assert script.count("server: true,") == 16
     assert "Uploads to GroundTruth · in memory, not stored" in script
     assert "Runs in your browser · no upload" in script
     assert "not certified PDF/A" in script
@@ -357,16 +358,19 @@ def test_ui_catalogue_labels_and_honest_copy(client):
     assert "processed in memory and not stored" in page
     assert "unlock a copy first" in page
     privacy = client.get("/privacy").text
-    assert "six are labelled as uploading" in privacy
+    assert "the rest are labelled as uploading" in privacy
     assert "never filenames, passwords" in privacy
 
 
 def test_csp_unchanged_for_server_tools(client):
     csp = client.get("/pdf-loves-me").headers["content-security-policy"]
     assert "default-src 'self'" in csp
-    assert "wasm-unsafe-eval" not in csp
-    assert "unsafe-eval" not in csp
-    assert client.get("/").headers["content-security-policy"] == csp
+    # Issue #114 consciously scoped 'wasm-unsafe-eval' to this page
+    # (client OCR); the home page policy is unchanged.
+    assert "'wasm-unsafe-eval'" in csp
+    assert "'unsafe-eval'" not in csp
+    home_csp = client.get("/").headers["content-security-policy"]
+    assert "wasm-unsafe-eval" not in home_csp
 
 
 def test_node_8c_unit_tests_pass():

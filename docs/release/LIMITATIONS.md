@@ -132,8 +132,8 @@ manipulated into a shape the gates do not check.
   size; JPEG 2000/JBIG2 images may not render (optional WASM
   decoders not vendored). Organize shows the first 200 pages for
   reordering; all pages are still saved in order.
-- Office/OCR/AI tools are later slices (8d–8e) and are not
-  claimed until they land with live proof.
+- AI summary/translate/workflow tools are a later slice (8e) and
+  are not claimed until they land with live proof.
 
 ## PDF loves me edit & sign tools (issue #110, slice 8b)
 
@@ -155,9 +155,10 @@ manipulated into a shape the gates do not check.
   fields are left unchanged and said so. XFA forms have no
   AcroForm fields to list, so they report no fillable fields.
 - Compare and extract use the text layer only: scanned/image PDFs
-  have nothing to compare or extract (OCR is slice 8d), layout and
-  picture changes are not detected, and Markdown headings are a
-  basic font-size guess with no table/column reconstruction.
+  have nothing to compare or extract (use OCR PDF, slice 8d),
+  layout and picture changes are not detected, and Markdown
+  headings are a basic font-size guess with no table/column
+  reconstruction.
 - Metadata edits write the Info dictionary and remove any XMP
   metadata stream so old title/author values do not linger.
 - Scan needs a browser camera permission; without it, image
@@ -168,7 +169,8 @@ manipulated into a shape the gates do not check.
 
 - These six tools upload to GroundTruth (labelled in the UI) and
   are processed in memory, not stored: 25 MB / 1,000-page caps,
-  per-caller rate limit. Every other PDF loves me tool keeps the
+  per-caller rate limit. The slice-8d Office/HTML tools below
+  upload the same way; every other PDF loves me tool keeps the
   no-upload property.
 - Protect uses AES-256 (revision 6) with a random discarded owner
   password; print/copy permission flags are honoured by most
@@ -189,6 +191,40 @@ manipulated into a shape the gates do not check.
   design, images, JavaScript, or login pages), blocks
   private-network addresses, and caps page size/time. Some sites
   block automated fetches and will fail honestly.
+
+## PDF loves me Office & OCR tools (issue #114, slice 8d)
+
+- Office conversions are basic fidelity, labelled in the UI and in
+  every result note: text and structure (headings, paragraphs,
+  lists, tables, slide text, images) are kept; exact layout, fonts,
+  colours, columns, charts, animations, headers/footers, speaker
+  notes, and design are not. There is no LibreOffice on the free
+  tier, so this is not a pixel-faithful converter.
+- Word/Excel/PowerPoint to PDF, Office to PDF, PDF to
+  Word/Excel/PowerPoint, and HTML to PDF upload to GroundTruth
+  (labelled) and process in memory, not stored: 25 MB cap,
+  zip/XML/macro preflight (macro-enabled and legacy .doc/.xls/.ppt
+  files refused), row/column/sheet/slide/page caps with honest
+  truncation notes. Excel formulas show last calculated values and
+  are not recalculated. PDF-to-Office needs a text layer; scanned
+  PDFs are pointed at the OCR tools.
+- OCR PDF runs entirely in the browser (vendored Tesseract.js,
+  English + Hindi): the scanned file never uploads, but the first
+  run downloads the engine/language data (~7 MB English, more for
+  Hindi) from this site. At most 30 pages per run. OCR is
+  best-effort — names, numbers, and handwriting can be misread;
+  the searchable PDF keeps original pages with an invisible text
+  layer, and low-confidence words may be skipped there while still
+  appearing in the text download. The 'wasm-unsafe-eval' CSP
+  allowance exists only on the PDF loves me page and the vendored
+  Tesseract assets, for WASM compilation; plain 'unsafe-eval'
+  remains banned site-wide.
+- PDF to Word/Excel (OCR) run OCR in the browser, then upload only
+  the extracted text (in memory, not stored) to build the file;
+  the scanned PDF itself never uploads. Their cards say so.
+- HTML to PDF never runs scripts and never fetches anything:
+  styles, images, and linked resources are ignored; the result is
+  a clean text layout.
 
 ## Ceilings (free tier, by design)
 

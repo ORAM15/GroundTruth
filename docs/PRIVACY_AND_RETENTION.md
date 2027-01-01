@@ -31,9 +31,16 @@ deliberately different from Q&A uploads above. In-browser guards:
 50 MB per file, 100 MB total, 2,000 pages; password-protected PDFs
 cannot be opened by these in-browser tools (unlock a copy first).
 
-Six secure/optimize tools (issue #112: protect, unlock, compress,
-repair, PDF/A-style, web-to-PDF) run on the server instead, because
-pdf-lib cannot encrypt/decrypt and web fetching needs a server.
+Secure/optimize tools (issue #112: protect, unlock, compress,
+repair, PDF/A-style, web-to-PDF) and Office/HTML conversion tools
+(issue #114: Word/Excel/PowerPoint both ways, Office to PDF, HTML
+to PDF) run on the server instead, because pdf-lib cannot
+encrypt/decrypt, web fetching needs a server, and Office parsing
+needs server libraries. OCR PDF (issue #114) runs in the browser
+(vendored Tesseract.js; engine/language data download from this
+site on first use, scanned file never uploads). PDF to
+Word/Excel (OCR) upload only the browser-extracted text, in
+memory, not stored.
 They are labelled as uploading in the UI. The file and any password
 exist only in memory for one request: never stored in the database
 or on disk, never logged (tool observability is tool/status/byte/

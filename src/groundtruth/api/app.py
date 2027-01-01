@@ -27,7 +27,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from groundtruth.api import pdf_tools_server
+from groundtruth.api import pdf_office, pdf_tools_server
 from groundtruth.api.auth import (
     ANONYMOUS,
     PUBLIC_WORKSPACE_ID,
@@ -294,7 +294,19 @@ async def _security_headers(request: Request, call_next):
     # policy above is for our page, so those two paths are exempt
     # rather than silently broken. Everything else gets the CSP.
     if request.url.path not in ("/docs", "/redoc"):
-        response.headers["Content-Security-Policy"] = _CONTENT_SECURITY_POLICY
+        csp = _CONTENT_SECURITY_POLICY
+        # Issue #114: client-side OCR (Tesseract.js) compiles a
+        # WebAssembly core in a same-origin worker. That needs
+        # 'wasm-unsafe-eval' — scoped to the PDF loves me page and
+        # the vendored Tesseract assets only, nowhere else on the
+        # site. It does not allow eval() of JavaScript strings.
+        if request.url.path == "/pdf-loves-me" or request.url.path.startswith(
+            "/static/vendor/tesseract/"
+        ):
+            csp = csp.replace(
+                "script-src 'self' ", "script-src 'self' 'wasm-unsafe-eval' ", 1
+            )
+        response.headers["Content-Security-Policy"] = csp
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -613,12 +625,11 @@ def privacy() -> FileResponse:
 @app.get("/pdf-loves-me")
 def pdf_loves_me() -> FileResponse:
     """PDF loves me tools (issues #108/#110/#112): organize, edit,
-    sign, redact, forms, compare, extract, metadata, scan, and copy
-    tools run in the browser with vendored pdf-lib/PDF.js and never
-    reach this server. The six secure/optimize tools (protect,
-    unlock, compress, repair, PDF/A-style, web-to-PDF) call the
-    in-memory endpoints below and are labelled as uploading in the
-    UI and on /privacy."""
+    sign, redact, forms, compare, extract, metadata, scan, copy, and
+    OCR tools run in the browser with vendored pdf-lib/PDF.js/
+    Tesseract.js and never reach this server. The secure/optimize
+    and Office/HTML conversion tools call the in-memory endpoints
+    below and are labelled as uploading in the UI and on /privacy."""
     return FileResponse(STATIC_DIR / "pdf-loves-me.html", media_type="text/html")
 
 
@@ -641,6 +652,7 @@ def _pdf_tool_response(
     download_name: str,
     started: float,
     input_bytes: int,
+    media_type: str = "application/pdf",
 ) -> Response:
     import json as _json
 
@@ -670,7 +682,7 @@ def _pdf_tool_response(
             str(value).encode("ascii", "replace").decode("ascii")[:200]
         )
     return Response(
-        content=result.data, media_type="application/pdf", headers=headers
+        content=result.data, media_type=media_type, headers=headers
     )
 
 
@@ -781,7 +793,7 @@ async def _parse_tool_form(request: Request) -> tuple[dict[str, str], bytes, str
             "That upload could not be understood.", 400
         ) from None
     if not file_bytes:
-        raise pdf_tools_server.ToolError("Choose a PDF file first.", 400)
+        raise pdf_tools_server.ToolError("Choose a file first.", 400)
     if len(file_bytes) > MAX_UPLOAD_BYTES:
         raise pdf_tools_server.ToolError(
             "This file is larger than the 25 MB server-tool limit.", 413
@@ -789,13 +801,16 @@ async def _parse_tool_form(request: Request) -> tuple[dict[str, str], bytes, str
     return fields, file_bytes, filename
 
 
-def _tool_download_name(original: str | None, suffix: str) -> str:
+def _tool_download_name(original: str | None, suffix: str,
+                        extension: str = ".pdf") -> str:
     stem = Path(original or "document.pdf").stem
     stem = "".join(c if c.isalnum() or c in "-_ " else "-" for c in stem).strip()
-    return f"{(stem or 'document')[:80]}-{suffix}.pdf"
+    return f"{(stem or 'document')[:80]}-{suffix}{extension}"
 
 
-async def _run_pdf_tool(tool: str, request: Request, operation, suffix: str):
+async def _run_pdf_tool(tool: str, request: Request, operation, suffix: str,
+                        extension: str = ".pdf",
+                        media_type: str = "application/pdf"):
     """Shared endpoint body: parse in memory, bound concurrency,
     map every failure to a plain-words ToolError (never a bare 500
     with a traceback that could carry user data)."""
@@ -829,9 +844,10 @@ async def _run_pdf_tool(tool: str, request: Request, operation, suffix: str):
     return _pdf_tool_response(
         tool,
         result,
-        download_name=_tool_download_name(filename, suffix),
+        download_name=_tool_download_name(filename, suffix, extension),
         started=started,
         input_bytes=len(data),
+        media_type=media_type,
     )
 
 
@@ -947,6 +963,205 @@ async def pdf_tool_web_to_pdf(request: Request, payload: WebToPdfRequest):
         started=started,
         input_bytes=0,
     )
+
+
+# --- PDF loves me Office/HTML tools (issue #114) ------------------
+# Same in-memory contract as the 8c tools. Office files are
+# preflighted (zip/XML/macro guards) in pdf_office before parsing.
+# OCR itself runs in the browser; the ocr-to-* endpoints receive
+# only the extracted text the browser sends, never the scanned PDF.
+
+_DOCX_MEDIA = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
+_XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_PPTX_MEDIA = (
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+)
+
+
+@app.post("/api/v1/pdf-tools/word-to-pdf")
+async def pdf_tool_word_to_pdf(request: Request):
+    return await _run_pdf_tool(
+        "word-to-pdf", request, lambda data, f: pdf_office.docx_to_pdf(data),
+        "converted",
+    )
+
+
+@app.post("/api/v1/pdf-tools/excel-to-pdf")
+async def pdf_tool_excel_to_pdf(request: Request):
+    return await _run_pdf_tool(
+        "excel-to-pdf", request, lambda data, f: pdf_office.xlsx_to_pdf(data),
+        "converted",
+    )
+
+
+@app.post("/api/v1/pdf-tools/powerpoint-to-pdf")
+async def pdf_tool_powerpoint_to_pdf(request: Request):
+    return await _run_pdf_tool(
+        "powerpoint-to-pdf", request,
+        lambda data, f: pdf_office.pptx_to_pdf(data), "converted",
+    )
+
+
+@app.post("/api/v1/pdf-tools/office-to-pdf")
+async def pdf_tool_office_to_pdf(request: Request):
+    return await _run_pdf_tool(
+        "office-to-pdf", request, lambda data, f: pdf_office.office_to_pdf(data),
+        "converted",
+    )
+
+
+@app.post("/api/v1/pdf-tools/pdf-to-word")
+async def pdf_tool_pdf_to_word(request: Request):
+    return await _run_pdf_tool(
+        "pdf-to-word", request,
+        lambda data, f: pdf_office.pdf_to_docx(data, f.get("password", "")),
+        "converted", extension=".docx", media_type=_DOCX_MEDIA,
+    )
+
+
+@app.post("/api/v1/pdf-tools/pdf-to-excel")
+async def pdf_tool_pdf_to_excel(request: Request):
+    return await _run_pdf_tool(
+        "pdf-to-excel", request,
+        lambda data, f: pdf_office.pdf_to_xlsx(data, f.get("password", "")),
+        "converted", extension=".xlsx", media_type=_XLSX_MEDIA,
+    )
+
+
+@app.post("/api/v1/pdf-tools/pdf-to-powerpoint")
+async def pdf_tool_pdf_to_powerpoint(request: Request):
+    return await _run_pdf_tool(
+        "pdf-to-powerpoint", request,
+        lambda data, f: pdf_office.pdf_to_pptx(data, f.get("password", "")),
+        "converted", extension=".pptx", media_type=_PPTX_MEDIA,
+    )
+
+
+class HtmlToPdfRequest(BaseModel):
+    html: str = Field(min_length=1, max_length=2 * 1024 * 1024)
+
+
+@app.post("/api/v1/pdf-tools/html-to-pdf")
+async def pdf_tool_html_to_pdf(request: Request):
+    """Paste (JSON {html}) or upload (.html file). Scripts never run,
+    nothing external is fetched — see pdf_office.html_to_pdf."""
+    started = time.perf_counter()
+    if not _PDF_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(
+            "html-to-pdf",
+            pdf_tools_server.ToolError(
+                "The PDF tools are busy right now. Wait a few seconds and try again.",
+                429,
+            ),
+            started,
+        )
+    try:
+        content_type = request.headers.get("content-type", "")
+        if "application/json" in content_type:
+            payload = HtmlToPdfRequest.model_validate(await request.json())
+            html = payload.html
+            input_bytes = len(html.encode("utf-8", "replace"))
+            download_name = "html-document.pdf"
+        else:
+            _fields, data, filename = await _parse_tool_form(request)
+            if len(data) > pdf_office.MAX_HTML_BYTES:
+                raise pdf_tools_server.ToolError(
+                    "That HTML file is larger than the 2 MB limit.", 413)
+            html = data.decode("utf-8", "replace")
+            input_bytes = len(data)
+            download_name = _tool_download_name(filename, "converted")
+        result = await run_in_threadpool(pdf_office.html_to_pdf, html)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error("html-to-pdf", exc, started)
+    except Exception:
+        return _pdf_tool_error(
+            "html-to-pdf",
+            pdf_tools_server.ToolError(
+                "GroundTruth could not finish this tool run. Nothing was "
+                "stored; check the HTML and try again.", 400),
+            started,
+        )
+    finally:
+        _PDF_TOOL_SEMAPHORE.release()
+    return _pdf_tool_response(
+        "html-to-pdf", result, download_name=download_name,
+        started=started, input_bytes=input_bytes,
+    )
+
+
+class OcrTextRequest(BaseModel):
+    """Text the browser extracted with OCR. The scanned PDF itself
+    never uploads; only these lines do, in memory, not stored."""
+
+    pages: list[list[Annotated[str, Field(max_length=2000)]]] = Field(
+        min_length=1, max_length=30)
+    filename: str = Field(default="document.pdf", max_length=200)
+
+
+def _validate_ocr_pages(payload: OcrTextRequest) -> list[list[str]]:
+    total_chars = 0
+    for page in payload.pages:
+        if len(page) > 500:
+            raise pdf_tools_server.ToolError(
+                "OCR produced too many lines on one page to convert.", 413)
+        total_chars += sum(len(line) for line in page)
+    if total_chars > 500_000:
+        raise pdf_tools_server.ToolError(
+            "OCR produced more text than the converter handles at once. "
+            "Convert fewer pages at a time.", 413)
+    return payload.pages
+
+
+async def _run_ocr_text_tool(tool: str, request: Request,
+                             payload: OcrTextRequest, operation,
+                             extension: str, media_type: str):
+    started = time.perf_counter()
+    if not _PDF_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(
+            tool,
+            pdf_tools_server.ToolError(
+                "The PDF tools are busy right now. Wait a few seconds and try again.",
+                429,
+            ),
+            started,
+        )
+    try:
+        pages = _validate_ocr_pages(payload)
+        result = await run_in_threadpool(
+            operation, b"", "", pages)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error(tool, exc, started)
+    except Exception:
+        return _pdf_tool_error(
+            tool,
+            pdf_tools_server.ToolError(
+                "GroundTruth could not finish this tool run. Nothing was "
+                "stored; try again.", 500),
+            started,
+        )
+    finally:
+        _PDF_TOOL_SEMAPHORE.release()
+    return _pdf_tool_response(
+        tool, result,
+        download_name=_tool_download_name(payload.filename, "ocr", extension),
+        started=started, input_bytes=0, media_type=media_type,
+    )
+
+
+@app.post("/api/v1/pdf-tools/ocr-to-word")
+async def pdf_tool_ocr_to_word(request: Request, payload: OcrTextRequest):
+    return await _run_ocr_text_tool(
+        "ocr-to-word", request, payload, pdf_office.pdf_to_docx,
+        ".docx", _DOCX_MEDIA)
+
+
+@app.post("/api/v1/pdf-tools/ocr-to-excel")
+async def pdf_tool_ocr_to_excel(request: Request, payload: OcrTextRequest):
+    return await _run_ocr_text_tool(
+        "ocr-to-excel", request, payload, pdf_office.pdf_to_xlsx,
+        ".xlsx", _XLSX_MEDIA)
 
 
 @app.get("/health")

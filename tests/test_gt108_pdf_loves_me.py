@@ -67,15 +67,18 @@ def test_tool_catalogue_present_in_script():
 def test_csp_extended_minimally_for_vendored_worker(client):
     csp = client.get("/pdf-loves-me").headers["content-security-policy"]
     assert "worker-src 'self';" in csp
-    # Nothing else loosened: no unsafe-inline/eval, no new origins
-    # beyond the pre-existing Google sign-in allowances.
+    # Issue #114: 'wasm-unsafe-eval' added on this page only for
+    # client OCR WASM compilation. No unsafe-inline, no plain
+    # 'unsafe-eval', no new origins beyond Google sign-in.
     assert "unsafe-inline" not in csp
-    assert "unsafe-eval" not in csp
+    assert "'unsafe-eval'" not in csp
+    assert "'wasm-unsafe-eval'" in csp
     assert "default-src 'self'" in csp
     assert "object-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
-    # The main page carries the same policy (one header for the app).
-    assert client.get("/").headers["content-security-policy"] == csp
+    # The main page does NOT carry the OCR allowance.
+    assert "wasm-unsafe-eval" not in \
+        client.get("/").headers["content-security-policy"]
 
 
 def test_vendored_libraries_and_licences_present(client):

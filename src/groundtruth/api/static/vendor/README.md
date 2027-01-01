@@ -1,4 +1,4 @@
-# Vendored browser libraries (PDF Loves Me, issue #108)
+# Vendored browser libraries (PDF Loves Me, issues #108/#114)
 
 Vendored into the repo so the tools have no CDN runtime dependency
 and keep working under the same-origin Content-Security-Policy.
@@ -22,3 +22,33 @@ SHA-256 of the vendored bundles (pinned by test):
 To update: download the new npm package, replace the files, keep the
 licence files, bump the versions above, and re-run the test suite
 plus a browser check of Merge, Image to PDF, and PDF to JPG.
+
+- `tesseract/tesseract.min.js`, `tesseract/worker.min.js` —
+  Tesseract.js 7.0.0 (Apache-2.0, see
+  `tesseract/LICENSE-tesseract-js.txt`), loaded lazily on first OCR
+  run. `tesseract/tesseract-core-simd-lstm.wasm.js` and
+  `tesseract-core-lstm.wasm.js` — tesseract.js-core 6.1.2
+  (Apache-2.0, see `tesseract/LICENSE-tesseract-core.txt`); the
+  SIMD build is chosen when the device supports it, LSTM-only
+  (oem=1) either way. WASM compilation needs the
+  'wasm-unsafe-eval' CSP allowance scoped to /pdf-loves-me and
+  these assets.
+- `tesseract-lang/eng.traineddata.gz` (2.9 MB) and
+  `hin.traineddata.gz` (1.4 MB) — @tesseract.js-data 1.0.0
+  best_int language data (MIT), fetched same-origin on first OCR
+  run for the chosen language; cacheMethod 'none' (no IndexedDB
+  copy kept).
+- `fontkit.umd.min.js` — @pdf-lib/fontkit 1.1.1 (MIT), loaded
+  lazily only when OCR text contains Devanagari, to embed the
+  searchable-layer font. `fonts/NotoSansDevanagari-*.ttf` — Noto
+  Sans Devanagari 2.002 (SIL OFL 1.1, see `fonts/LICENSE-OFL.txt`),
+  also used server-side by Office-to-PDF rendering.
+
+SHA-256 of the slice-8d vendored bundles (pinned by test):
+- `tesseract/tesseract.min.js`: `000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e`
+- `tesseract/worker.min.js`: `576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d`
+- `tesseract/tesseract-core-simd-lstm.wasm.js`: `9d7c43fb206dc9f48475228b46bf35f888fa9e6259da2e67d5a75c77049f2dc7`
+- `tesseract/tesseract-core-lstm.wasm.js`: `775a35df6f2ae100e02609443e6bd5cafcd07983dd6175454ca4a432a7730687`
+- `fontkit.umd.min.js`: `d8df561b9fba98e24f2e5130e40948809281bbbc55a20c412359f1a0a5eb35a6`
+- `tesseract-lang/eng.traineddata.gz`: `45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91`
+- `tesseract-lang/hin.traineddata.gz`: `f3b6a0d320df38d886178cdd727b90dbf9df3db053adb32bd9cf73f0463cda07`

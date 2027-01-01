@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<meta name="description" content="PDF loves me — free PDF tools inside GroundTruth. Most run entirely in your browser with no upload; the secure/optimize tools (protect, unlock, compress, repair, PDF/A-style, web to PDF) upload to GroundTruth and are processed in memory, not stored.">
+<meta name="description" content="PDF loves me — free PDF tools inside GroundTruth. Most run entirely in your browser with no upload (including OCR); secure/optimize and Office/HTML conversion tools upload to GroundTruth and are processed in memory, not stored. Office conversions are basic fidelity.">
 <title>PDF loves me — GroundTruth PDF tools</title>
 <script>
 /* Theme before first paint (no flash): saved choice wins, otherwise
@@ -44,8 +44,8 @@
   <section class="plm-hero" aria-labelledby="plm-heading">
     <p class="landing-eyebrow">PDF tools · mostly no upload</p>
     <h2 id="plm-heading" class="plm-title">Your files stay on your device — unless a tool says otherwise.</h2>
-    <p class="plm-lede">Most tools on this page run entirely in your browser: nothing uploads, and personal files are safe there, unlike the public Q&amp;A demo. Six secure/optimize tools — protect, unlock, compress, repair, PDF/A-style, and web to PDF — need a real PDF engine, so they upload your file to GroundTruth, where it is processed in memory and not stored. Those tools are labelled on their cards; every other tool keeps the no-upload promise.</p>
-    <p class="plm-limits">Honest limits: in-browser tools take up to 50 MB per file; uploading tools take up to 25 MB and 1,000 pages. Password-protected PDFs work in the protect/unlock/compress/repair/PDF/A-style tools — for the in-browser tools, unlock a copy first. When something cannot be done, the tool says why in plain words.</p>
+    <p class="plm-lede">Most tools on this page run entirely in your browser: nothing uploads, and personal files are safe there, unlike the public Q&amp;A demo. The secure/optimize tools (protect, unlock, compress, repair, PDF/A-style, web to PDF) and the Office/HTML conversion tools need a server engine, so they upload your file to GroundTruth, where it is processed in memory and not stored. Those tools are labelled on their cards; every other tool — including OCR — keeps the no-upload promise. Office conversions are basic fidelity: text and structure kept, exact layout not.</p>
+    <p class="plm-limits">Honest limits: in-browser tools take up to 50 MB per file; uploading tools take up to 25 MB. OCR reads up to 30 pages per run and downloads its engine (~7 MB) on first use. Password-protected PDFs work in the protect/unlock/compress/repair/PDF/A-style and PDF-to-Office tools — for the in-browser tools, unlock a copy first. When something cannot be done, the tool says why in plain words.</p>
   </section>
 
   <section aria-labelledby="plm-tools-heading">
@@ -85,13 +85,13 @@
 
   <section class="plm-note" aria-labelledby="plm-more-heading">
     <h2 id="plm-more-heading" class="plm-section-title">More tools are on the way</h2>
-    <p>Office conversions, OCR, and AI summary/translate are planned as the next PDF loves me slices. Until they land here, they are not claimed anywhere on this page.</p>
+    <p>AI summary/translate and tool workflows are planned as the next PDF loves me slice. Until they land here, they are not claimed anywhere on this page.</p>
     <p><a href="/">Back to GroundTruth Q&amp;A</a> · <a href="/privacy">Privacy</a></p>
   </section>
 </main>
 
 <footer class="site-footer">
-  <p>Most PDF loves me tools process files locally in your browser using open-source libraries (pdf-lib, PDF.js) vendored with this site; the labelled secure/optimize tools process uploads in memory on GroundTruth and store nothing. <a href="/privacy">Privacy</a> · <a href="https://github.com/ORAM15/GroundTruth">Source on GitHub</a></p>
+  <p>Most PDF loves me tools process files locally in your browser using open-source libraries (pdf-lib, PDF.js, Tesseract.js) vendored with this site; the labelled uploading tools process files in memory on GroundTruth and store nothing. <a href="/privacy">Privacy</a> · <a href="https://github.com/ORAM15/GroundTruth">Source on GitHub</a></p>
 </footer>
 
 <script src="/static/vendor/pdf-lib.min.js"></script>

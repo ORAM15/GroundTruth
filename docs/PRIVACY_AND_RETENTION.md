@@ -18,7 +18,7 @@
   UI shows no login. Once a provider is configured, anonymous access
   becomes read-only demo and uploads require sign-in.
 
-## PDF loves me tools (issues #108, #110)
+## PDF loves me tools (issues #108, #110, #112)
 
 The `/pdf-loves-me` tools (merge, split/extract, remove, organize,
 rotate, image to PDF, PDF to JPG, page numbers, watermark, crop,
@@ -29,7 +29,22 @@ there are never uploaded to this server, never stored, and never
 sent to a third party; closing the tab discards them. This is
 deliberately different from Q&A uploads above. In-browser guards:
 50 MB per file, 100 MB total, 2,000 pages; password-protected PDFs
-cannot be opened by these tools yet. Scan camera access is requested
+cannot be opened by these in-browser tools (unlock a copy first).
+
+Six secure/optimize tools (issue #112: protect, unlock, compress,
+repair, PDF/A-style, web-to-PDF) run on the server instead, because
+pdf-lib cannot encrypt/decrypt and web fetching needs a server.
+They are labelled as uploading in the UI. The file and any password
+exist only in memory for one request: never stored in the database
+or on disk, never logged (tool observability is tool/status/byte/
+page counts and timing only — no filename, password, URL, or
+content). Guards: 25 MB, 1,000 pages, stream/image expansion caps,
+per-caller rate limit, `Cache-Control: no-store`. Web-to-PDF only
+fetches public http/https addresses on standard ports, blocks
+private/loopback/link-local/metadata addresses including DNS
+answers and redirect targets, connects to the validated IP (TLS
+still verifies the hostname), caps size/time/redirects, and sends
+no cookies or credentials. Scan camera access is requested
 only on the visitor's tap; video stays on-device and only captured
 photos are used in-tab. Signatures (drawn/typed/uploaded) likewise
 never leave the tab, and are visual e-signature images, not

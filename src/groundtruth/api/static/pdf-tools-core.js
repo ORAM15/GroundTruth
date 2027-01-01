@@ -475,6 +475,27 @@
       .sort(function (a, b) { return a - b; });
   }
 
+  /* Slice 8c (issue #112) pure helpers for the server tools. */
+  function validateNewPassword(password, confirm) {
+    if (!password) return "Type a new password first.";
+    if (password.length < 4) {
+      return "Use a password of at least 4 characters — longer is much safer.";
+    }
+    if (password.length > 128) return "That password is too long (over 128 characters).";
+    if (password !== confirm) return "The two passwords do not match. Type them again.";
+    return null;
+  }
+
+  /* Honest before/after summary; never invents a saving. */
+  function compressSummary(before, after) {
+    if (!before || !after) return "";
+    if (after >= before) {
+      return "No saving this time — the rebuilt copy is not smaller than your original.";
+    }
+    var pct = Math.round(100 * (1 - after / before));
+    return "About " + pct + "% smaller than the original.";
+  }
+
   var api = {
     MAX_FILE_BYTES: MAX_FILE_BYTES,
     MAX_TOTAL_BYTES: MAX_TOTAL_BYTES,
@@ -506,7 +527,9 @@
     markdownFromPages: markdownFromPages,
     parseKeywords: parseKeywords,
     copyPageSequence: copyPageSequence,
-    redactedPages: redactedPages
+    redactedPages: redactedPages,
+    validateNewPassword: validateNewPassword,
+    compressSummary: compressSummary
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

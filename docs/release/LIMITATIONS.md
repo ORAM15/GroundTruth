@@ -119,9 +119,9 @@ manipulated into a shape the gates do not check.
 - Tools run in the browser only (files never upload); guards are
   50 MB per file, 100 MB total, 2,000 pages, so very large documents
   that server-side tools accept will be refused here in plain words.
-- Password-protected PDFs cannot be opened by these tools yet
-  (protect/unlock is a later slice); corrupt files get a plain-words
-  error, never a silent failure.
+- Password-protected PDFs cannot be opened by these in-browser
+  tools; unlock a copy with the slice-8c Unlock tool first. Corrupt
+  files get a plain-words error, never a silent failure.
 - Crop trims the visible page box; content outside the crop box may
   still exist in the file — crop is not redaction.
 - Watermark/page-number text uses a built-in font (plain letters,
@@ -132,8 +132,8 @@ manipulated into a shape the gates do not check.
   size; JPEG 2000/JBIG2 images may not render (optional WASM
   decoders not vendored). Organize shows the first 200 pages for
   reordering; all pages are still saved in order.
-- Protect/compress/Office/OCR/AI tools are later slices (8c–8e)
-  and are not claimed until they land with live proof.
+- Office/OCR/AI tools are later slices (8d–8e) and are not
+  claimed until they land with live proof.
 
 ## PDF loves me edit & sign tools (issue #110, slice 8b)
 
@@ -163,6 +163,32 @@ manipulated into a shape the gates do not check.
 - Scan needs a browser camera permission; without it, image
   upload is the fallback. No automatic edge detection or
   perspective correction yet.
+
+## PDF loves me secure & optimize tools (issue #112, slice 8c)
+
+- These six tools upload to GroundTruth (labelled in the UI) and
+  are processed in memory, not stored: 25 MB / 1,000-page caps,
+  per-caller rate limit. Every other PDF loves me tool keeps the
+  no-upload property.
+- Protect uses AES-256 (revision 6) with a random discarded owner
+  password; print/copy permission flags are honoured by most
+  readers but are not a lock against someone who has the password.
+  Unlock only tries the password typed — no guessing or cracking.
+- Compress levels trade image quality for size (balanced ≤1600px,
+  strong ≤1024px, metadata removed; strong also removes embedded
+  files). Some PDFs are already optimal and will not shrink; the
+  tool says so and offers the original. No target size is promised.
+- Repair recovers pages a tolerant parser can still read; truly
+  destroyed content stays destroyed, and annotations/form fields/
+  embedded files may not survive. The report states pages kept.
+- PDF/A-style is not certified PDF/A: encryption/active content
+  removal and metadata tidying only; font embedding and colour
+  profiles are not validated. Do not submit it where certified
+  PDF/A is required.
+- Web to PDF renders a basic text layout of a public page (no
+  design, images, JavaScript, or login pages), blocks
+  private-network addresses, and caps page size/time. Some sites
+  block automated fetches and will fail honestly.
 
 ## Ceilings (free tier, by design)
 

@@ -1,8 +1,11 @@
-/* PDF loves me tools (issue #108). Everything runs in this tab:
- * files are read with File.arrayBuffer() and processed with the
- * vendored pdf-lib / PDF.js. No fetch/XHR uploads file data
- * anywhere; the only network loads are this page's own static
- * assets. User strings render via textContent only. */
+/* PDF loves me tools (issues #108/#110/#112). The organize/edit/
+ * sign tools run in this tab with vendored pdf-lib / PDF.js and
+ * never upload. The six secure/optimize tools (server: true)
+ * upload the file to GroundTruth's in-memory endpoints — labelled
+ * on their cards and panels — and that upload code is fenced
+ * between the SERVER-TOOLS markers below so tests can pin that no
+ * other tool can reach the network. User strings render via
+ * textContent only. */
 (function () {
   "use strict";
   var Core = window.GTPdfCore;
@@ -82,7 +85,25 @@
       runLabel: "Create PDF" },
     { id: "copy-pages", icon: "COPY", name: "Copy PDF pages", kind: "pdf", multiple: false, min: 1,
       blurb: "Duplicate the pages you name, right after the original or at the end of the document.",
-      runLabel: "Copy pages" }
+      runLabel: "Copy pages" },
+    { id: "protect", icon: "LOCK", name: "Protect PDF", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "Set an open password with AES-256 encryption, and choose whether printing and copying are allowed.",
+      runLabel: "Protect PDF" },
+    { id: "unlock", icon: "UNLOCK", name: "Unlock PDF", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "Remove the password from a PDF you own, using the password you type. This tool never guesses or cracks passwords.",
+      runLabel: "Unlock PDF" },
+    { id: "compress", icon: "SHRINK", name: "Compress PDF", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "Make a PDF smaller at light, balanced, or strong level, with the before/after size shown honestly.",
+      runLabel: "Compress PDF" },
+    { id: "repair", icon: "REPAIR", name: "Repair PDF", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "Rebuild a damaged PDF and recover the pages that can still be read, with an honest report.",
+      runLabel: "Repair PDF" },
+    { id: "pdfa-style", icon: "ARCHIVE", name: "PDF to PDF/A-style", kind: "pdf", multiple: false, min: 1, server: true,
+      blurb: "Make an archival-style copy: encryption and active content removed, metadata tidied. PDF/A-style, not certified PDF/A.",
+      runLabel: "Make archival copy" },
+    { id: "web-to-pdf", icon: "WEB→PDF", name: "Web to PDF", kind: "web", multiple: false, min: 0, server: true,
+      blurb: "Turn a public web page into a basic text-layout PDF. Design, images, and login-only pages are not included.",
+      runLabel: "Convert page" }
   ];
 
   var state = {
@@ -162,6 +183,9 @@
     card.appendChild(el("span", "plm-card-icon", tool.icon));
     card.appendChild(el("span", "plm-card-name", tool.name));
     card.appendChild(el("span", "plm-card-blurb", tool.blurb));
+    card.appendChild(el("span", "plm-card-badge" + (tool.server ? " plm-card-badge-server" : ""),
+      tool.server ? "Uploads to GroundTruth · in memory, not stored"
+                  : "Runs in your browser · no upload"));
     card.addEventListener("click", function () { selectTool(tool, true); });
     grid.appendChild(card);
   });
@@ -192,7 +216,10 @@
       c.setAttribute("aria-pressed", c.dataset.tool === tool.id ? "true" : "false");
     });
     title.textContent = tool.name;
-    blurb.textContent = tool.blurb + " Files stay in your browser — nothing uploads.";
+    blurb.textContent = tool.blurb + (tool.server
+      ? " This tool uploads your file to GroundTruth, where it is processed in memory and not stored."
+      : " Files stay in your browser — nothing uploads.");
+    dropzone.hidden = tool.kind === "web";
     runBtn.textContent = tool.runLabel;
     input.accept = tool.kind === "image" ? "image/jpeg,image/png,.jpg,.jpeg,.png" : "application/pdf,.pdf";
     input.multiple = tool.multiple;
@@ -221,6 +248,12 @@
   function textInput(id, placeholder, value) {
     var i = el("input"); i.type = "text"; i.id = id; i.placeholder = placeholder || "";
     if (value != null) i.value = value;
+    return i;
+  }
+  function passwordInput(id, autocomplete) {
+    var i = el("input"); i.type = "password"; i.id = id;
+    i.autocomplete = autocomplete || "current-password";
+    i.maxLength = 128;
     return i;
   }
   function numberInput(id, value, min, max, step) {
@@ -354,6 +387,50 @@
       add(field("Pages to copy (like 1,3-5)", textInput("opt-pages", "1")));
       add(field("Where the copies go", selectInput("opt-copy-mode", [
         ["after", "Right after each original"], ["end", "At the end of the document"]], "after")));
+    } else if (tool.id === "protect") {
+      add(field("New password", passwordInput("opt-new-password", "new-password")));
+      add(field("Type it again", passwordInput("opt-confirm-password", "new-password")));
+      add(checkInput("opt-allow-print", "Allow printing", true));
+      add(checkInput("opt-allow-copy", "Allow copying text/images", true));
+      add(field("Current password (only if this PDF already has one)",
+        passwordInput("opt-current-password", "current-password")));
+      add(note("AES-256 encryption. Permission choices are honoured by most readers, " +
+        "but they are not a lock against someone who has the password. " +
+        "If you forget the password, nobody can recover the file for you."));
+    } else if (tool.id === "unlock") {
+      add(field("PDF password (blank if it only has restrictions)", passwordInput("opt-password", "current-password")));
+      add(note("Only the password you type is tried — this tool does not guess, " +
+        "brute-force, or crack passwords. Use it on PDFs you own or may open."));
+    } else if (tool.id === "compress") {
+      add(field("Level", selectInput("opt-level", [
+        ["light", "Light — structure only, quality untouched"],
+        ["balanced", "Balanced — images up to 1600px, metadata removed"],
+        ["strong", "Strong — images up to 1024px, embedded files removed"]], "balanced")));
+      add(field("Password (only if this PDF has one)",
+        passwordInput("opt-password", "current-password")));
+      add(note("Stronger levels shrink images more and can soften pictures. " +
+        "If the result is not smaller, the tool says so and your original stays best."));
+    } else if (tool.id === "repair") {
+      add(field("Password (only if this PDF has one)",
+        passwordInput("opt-password", "current-password")));
+      add(note("Pages that can still be read are rebuilt into a clean copy. " +
+        "Annotations, form fields, or embedded files may not survive even when pages do."));
+    } else if (tool.id === "pdfa-style") {
+      add(field("Password (only if this PDF has one)",
+        passwordInput("opt-password", "current-password")));
+      add(note("Encryption, JavaScript, automatic actions, and embedded files are removed " +
+        "and metadata is tidied. This is PDF/A-style, not certified PDF/A: font embedding " +
+        "and colour profiles are not validated."));
+    } else if (tool.id === "web-to-pdf") {
+      add(field("Web address (https://…)", textInput("opt-url", "https://example.com/article")));
+      add(note("Public pages only — private-network addresses are blocked, and pages " +
+        "behind a login cannot be converted. The PDF keeps the text layout, not the design or images."));
+    }
+    if (tool.server) {
+      add(note("Upload notice: this tool sends your file" +
+        (tool.id === "web-to-pdf" ? " address" : " (and password, if typed)") +
+        " to GroundTruth, where it is processed in memory and not stored. " +
+        "Every other PDF loves me tool runs in your browser with no upload."));
     }
     if (tool.id === "forms" || tool.id === "metadata" || tool.id === "sign" || tool.id === "scan") {
       var dyn = el("div", "plm-dynamic");
@@ -370,7 +447,7 @@
   function plainLoadError(err, name) {
     var msg = String(err && err.message || err || "");
     if (/encrypt/i.test(msg)) {
-      return "“" + name + "” is password-protected, so this tool cannot open it yet. Remove the password in the app that created it, then try again.";
+      return "“" + name + "” is password-protected, so this in-browser tool cannot open it. Use the Unlock PDF tool below first, then try again with the unlocked copy.";
     }
     return "“" + name + "” could not be read as a PDF. It may be damaged, or not really a PDF.";
   }
@@ -437,6 +514,22 @@
             width: bitmap.width, height: bitmap.height };
           bitmap.close();
           if (!state.tool.multiple) state.files = [entry]; else state.files.push(entry);
+        } else if (state.tool.server) {
+          // Server tools must accept encrypted/damaged PDFs, so the
+          // browser does not try to parse them here. Header + size
+          // checks only; the server validates properly.
+          var head = new TextDecoder("latin1").decode(bytes.slice(0, 1024));
+          if (head.indexOf("%PDF-") === -1) {
+            showError("“" + file.name + "” does not look like a PDF (no PDF header found).");
+            continue;
+          }
+          if (file.size > 25 * 1024 * 1024) {
+            showError("“" + file.name + "” is larger than the 25 MB server-tool limit.");
+            continue;
+          }
+          var serverEntry = { file: file, name: file.name, size: file.size, kind: "pdf",
+            bytes: bytes, pageCount: 0 };
+          state.files = [serverEntry];
         } else {
           var doc = await PDFLib.PDFDocument.load(bytes);
           var count = doc.getPageCount();
@@ -508,7 +601,9 @@
       li.appendChild(el("span", "plm-file-name", entry.name));
       li.appendChild(el("span", "plm-file-meta",
         entry.kind === "pdf"
-          ? entry.pageCount + (entry.pageCount === 1 ? " page" : " pages") + " · " + fmtSize(entry.size)
+          ? (entry.pageCount
+              ? entry.pageCount + (entry.pageCount === 1 ? " page" : " pages") + " · "
+              : "") + fmtSize(entry.size)
           : entry.width + "×" + entry.height + " · " + fmtSize(entry.size)));
       var actions = el("span", "plm-file-actions");
       if (state.tool && state.tool.multiple) {
@@ -587,7 +682,11 @@
       } else if (state.files.length && state.tool.id === "sign" && !state.sigPlacement) {
         hint = "Click on the page where the signature should go.";
       }
-      setStatus(hint || (state.files.length ? "Ready — runs in your browser." : ""));
+      setStatus(hint || (state.files.length || (state.tool && state.tool.kind === "web")
+        ? (state.tool.server
+            ? "Ready — this tool uploads to GroundTruth (in memory, not stored)."
+            : "Ready — runs in your browser.")
+        : ""));
     }
   }
 
@@ -1426,6 +1525,95 @@
       note + " (" + fmtSize(bytes.length) + "). Made in your browser — nothing was uploaded.");
   }
 
+  /* SERVER-TOOLS-BEGIN (issue #112): the only network upload code
+   * on this page. Only the six server tools reach it; every other
+   * tool is pinned no-network by tests. Passwords are sent once
+   * over HTTPS to GroundTruth, processed in memory, never stored,
+   * and cleared from the form after the run. */
+  async function runServerTool(toolId) {
+    try {
+      return await runServerToolInner(toolId);
+    } finally {
+      // Clear password fields whatever happened, including a
+      // rejected fetch (offline/abort).
+      ["opt-new-password", "opt-confirm-password", "opt-current-password", "opt-password"]
+        .forEach(function (id) {
+          var node = document.getElementById(id);
+          if (node) node.value = "";
+        });
+    }
+  }
+
+  async function runServerToolInner(toolId) {
+    var entry = state.files[0];
+    var response;
+    if (toolId === "web-to-pdf") {
+      var url = opt("opt-url").trim();
+      if (!url) throw plainError("Paste a web address first, like https://example.com/article.");
+      response = await fetch("/api/v1/pdf-tools/web-to-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url })
+      });
+    } else {
+      var form = new FormData();
+      form.append("file", new Blob([entry.bytes], { type: "application/pdf" }), entry.name);
+      if (toolId === "protect") {
+        var problem = Core.validateNewPassword(opt("opt-new-password"), opt("opt-confirm-password"));
+        if (problem) throw plainError(problem);
+        form.append("password", opt("opt-new-password"));
+        form.append("current_password", opt("opt-current-password"));
+        form.append("allow_print", document.getElementById("opt-allow-print").checked ? "true" : "false");
+        form.append("allow_copy", document.getElementById("opt-allow-copy").checked ? "true" : "false");
+      } else if (toolId === "unlock") {
+        form.append("password", opt("opt-password"));
+      } else if (toolId === "compress") {
+        form.append("level", opt("opt-level"));
+        form.append("password", opt("opt-password"));
+      } else {
+        form.append("password", opt("opt-password"));
+      }
+      response = await fetch("/api/v1/pdf-tools/" + toolId, { method: "POST", body: form });
+    }
+
+    if (!response.ok) {
+      var detail = "";
+      try {
+        var payload = await response.json();
+        detail = payload && payload.detail ? String(payload.detail) : "";
+      } catch (e) { detail = ""; }
+      throw plainError(detail ||
+        "GroundTruth could not finish this tool run. Nothing was stored; try again in a minute.");
+    }
+    var blob = await response.blob();
+    var disposition = response.headers.get("Content-Disposition") || "";
+    var match = disposition.match(/filename="([^"]+)"/);
+    var filename = match ? match[1] : "groundtruth-tool-result.pdf";
+    var noteText = response.headers.get("X-GT-Note") || "Done.";
+    var pages = response.headers.get("X-GT-Pages");
+    if (pages) noteText += " (" + pages + (pages === "1" ? " page" : " pages") +
+      ", " + fmtSize(blob.size) + ".)";
+    noteText += " Processed on GroundTruth in memory — not stored.";
+    var downloads = [{ blob: blob, filename: filename }];
+    if (toolId === "compress") {
+      var before = parseInt(response.headers.get("X-GT-Before-Bytes") || "0", 10);
+      var after = parseInt(response.headers.get("X-GT-After-Bytes") || "0", 10);
+      if (before && after) {
+        noteText += " Before " + fmtSize(before) + ", after " + fmtSize(after) + ". " +
+          Core.compressSummary(before, after);
+      }
+      if (response.headers.get("X-GT-Larger") === "1" && entry) {
+        downloads.push({
+          blob: new Blob([entry.bytes], { type: "application/pdf" }),
+          filename: entry.name,
+          label: "Download your original instead"
+        });
+      }
+    }
+    showDownloads(downloads, noteText);
+  }
+  /* SERVER-TOOLS-END */
+
   var RUNNERS = {
     "merge": async function () {
       var out = await PDFLib.PDFDocument.create();
@@ -1971,7 +2159,13 @@
       await copyPagesInto(out, entry, sequence, function (d, t) { setProgress(d / t); });
       await savePdf(out, "-copied",
         "Copied page(s) " + selected.join(", ") + " — now " + sequence.length + " pages.");
-    }
+    },
+    "protect": function () { return runServerTool("protect"); },
+    "unlock": function () { return runServerTool("unlock"); },
+    "compress": function () { return runServerTool("compress"); },
+    "repair": function () { return runServerTool("repair"); },
+    "pdfa-style": function () { return runServerTool("pdfa-style"); },
+    "web-to-pdf": function () { return runServerTool("web-to-pdf"); }
   };
 
   runBtn.addEventListener("click", async function () {
@@ -1982,7 +2176,9 @@
     renderFiles();
     updateRunState();
     setProgress(0);
-    setStatus("Working in your browser…");
+    setStatus(state.tool.server
+      ? "Uploading to GroundTruth — processed in memory, not stored…"
+      : "Working in your browser…");
     try {
       await RUNNERS[state.tool.id]();
       setStatus("Done.");
@@ -1992,7 +2188,11 @@
       if (err && err.plain) {
         message = raw;
       } else if (/encrypt|password/i.test(raw)) {
-        message = "This PDF is password-protected, so the tool cannot open it yet.";
+        message = "This PDF is password-protected. Use the Unlock PDF tool first, " +
+          "then try again with the unlocked copy.";
+      } else if (state.tool && state.tool.server) {
+        message = "GroundTruth could not finish this tool run. Nothing was stored; " +
+          "check the file and try again.";
       } else {
         message = "The tool could not finish with this file. It may be damaged, " +
           "password-protected, or use features this in-browser tool does not support yet. " +

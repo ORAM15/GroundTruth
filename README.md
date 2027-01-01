@@ -31,15 +31,18 @@ and a 5-user test with students/researchers (no real-user results
 yet) — marked pending in `docs/release/FINAL_VERIFICATION.md`,
 not claimed as done.
 
-**PDF loves me (issues #108/#110, slices 8a–8b):** `/pdf-loves-me`
-adds everyday PDF tools — merge, split/extract, remove, organize,
-rotate, image to PDF, PDF to JPG, page numbers, watermark, crop,
-edit, sign, redact, fill forms, compare, extract text/Markdown,
-metadata, scan, copy pages — running entirely in the visitor's
-browser with vendored open-source libraries (pdf-lib, PDF.js).
-Files picked there never upload to the server. Later slices
-(8c–8e: protect/compress, Office, OCR, AI) are planned and not
-claimed until they land.
+**PDF loves me (issues #108/#110/#112, slices 8a–8c):**
+`/pdf-loves-me` adds everyday PDF tools — merge, split/extract,
+remove, organize, rotate, image to PDF, PDF to JPG, page numbers,
+watermark, crop, edit, sign, redact, fill forms, compare, extract
+text/Markdown, metadata, scan, copy pages — running entirely in
+the visitor's browser with vendored open-source libraries
+(pdf-lib, PDF.js); files picked there never upload. Six
+secure/optimize tools (protect with AES-256, unlock, compress,
+repair, PDF/A-style, web to PDF) run on the server with pikepdf +
+Pillow, are labelled as uploading in the UI, and process files in
+memory only — never stored or logged. Later slices (8d–8e:
+Office, OCR, AI) are planned and not claimed until they land.
 
 The project is governed strictly by the following baseline documents:
 - `PRODUCT.md`: The definition of the product, user requirements, and scope.

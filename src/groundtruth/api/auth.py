@@ -328,6 +328,18 @@ def check_write_rate(key: str, *, now: float | None = None) -> bool:
     return _check_rate("write:" + key, _rate_limit(), _rate_window(), now)
 
 
+def check_pdf_tool_rate(key: str, *, now: float | None = None) -> bool:
+    """PDF loves me server-tool budget (issue #112): protect/unlock/
+    compress/repair/PDF-A-style/web-to-PDF do real CPU work (and one
+    fetches a URL), so anonymous use is bounded per caller. Default
+    20/min, env-tunable."""
+    try:
+        limit = max(1, int(os.getenv("GT_PDF_TOOL_RATE_LIMIT", "20")))
+    except ValueError:
+        limit = 20
+    return _check_rate("pdftool:" + key, limit, _rate_window(), now)
+
+
 def check_query_rate(key: str, *, now: float | None = None) -> bool:
     """Query budget: embedding+generation cost per question makes an
     unlimited query endpoint a quota-exhaustion surface even though
@@ -343,13 +355,17 @@ def _check_rate(key: str, limit: int, window: float, now) -> bool:
     moment = time.monotonic() if now is None else now
     with _RATE_LOCK:
         # Prune expired keys so rotating caller keys cannot grow the
-        # table without bound.
-        for stale in [
-            k
-            for k, hits in _RATE_HITS.items()
-            if not hits or hits[-1] <= moment - window
-        ]:
-            del _RATE_HITS[stale]
+        # table without bound. Full scan only when the table is
+        # large; hard cap refuses brand-new keys past it.
+        if len(_RATE_HITS) > 1000:
+            for stale in [
+                k
+                for k, hits in _RATE_HITS.items()
+                if not hits or hits[-1] <= moment - window
+            ]:
+                del _RATE_HITS[stale]
+            if key not in _RATE_HITS and len(_RATE_HITS) >= 10000:
+                return False
         hits = _RATE_HITS.setdefault(key, deque())
         while hits and hits[0] <= moment - window:
             hits.popleft()

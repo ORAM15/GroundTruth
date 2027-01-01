@@ -31,6 +31,7 @@ import secrets
 import socket
 import ssl
 import time
+import zlib
 from dataclasses import dataclass, field
 from typing import ClassVar
 from html.parser import HTMLParser
@@ -41,9 +42,10 @@ from PIL import Image
 
 MAX_TOOL_BYTES = 25 * 1024 * 1024
 MAX_TOOL_PAGES = 1000
-MAX_IMAGE_PIXELS = 60_000_000
-MAX_TOTAL_IMAGE_PIXELS = 200_000_000
-MAX_STREAM_BYTES = 150 * 1024 * 1024
+MAX_IMAGE_PIXELS = 25_000_000
+MAX_TOTAL_IMAGE_PIXELS = 60_000_000
+MAX_DECODED_STREAM_BYTES = 100 * 1024 * 1024
+MAX_OBJECTS = 200_000
 MAX_PASSWORD_CHARS = 128
 
 WEB_MAX_BYTES = 2 * 1024 * 1024
@@ -75,8 +77,10 @@ def _check_password(password: str | None, *, required: bool, label: str = "passw
     pw = password or ""
     if required and not pw:
         raise ToolError(f"Type the {label} first.", 400)
-    if len(pw) > MAX_PASSWORD_CHARS:
-        raise ToolError(f"That {label} is too long (over {MAX_PASSWORD_CHARS} characters).", 400)
+    if len(pw) > MAX_PASSWORD_CHARS or len(pw.encode("utf-8")) > 127:
+        raise ToolError(
+            f"That {label} is too long (PDF passwords are capped at 127 bytes).", 400
+        )
     return pw
 
 
@@ -124,16 +128,33 @@ def _open_pdf(data: bytes, password: str = "", *, repair: bool = False) -> pikep
             "Split it into smaller PDFs first.",
             413,
         )
-    # Resource-bomb guard: total raw stream bytes. A small file that
-    # expands to enormous streams is refused before we copy/rewrite it.
-    total_stream = 0
+    # Resource-bomb guard: bound DECODED stream size. Raw (filtered)
+    # bytes are a subset of the upload and prove nothing; a small
+    # FlateDecode stream can expand ~1000:1 when qpdf rewrites it.
+    # Flate streams are inflated incrementally with an early abort
+    # so the bomb is never fully allocated. Object count is capped
+    # too (object-stream expansion happens inside pikepdf.open).
+    if len(pdf.objects) > MAX_OBJECTS:
+        pdf.close()
+        raise ToolError(
+            "This PDF contains an unusually large number of internal objects, "
+            "so the tool refused it for safety.",
+            413,
+        )
+    total_decoded = 0
     for obj in pdf.objects:
+        if not isinstance(obj, pikepdf.Stream):
+            continue
         try:
-            if isinstance(obj, pikepdf.Stream):
-                total_stream += len(obj.read_raw_bytes())
+            total_decoded += _decoded_size_capped(
+                obj, MAX_DECODED_STREAM_BYTES - total_decoded
+            )
+        except ToolError:
+            pdf.close()
+            raise
         except Exception:
             continue
-        if total_stream > MAX_STREAM_BYTES:
+        if total_decoded > MAX_DECODED_STREAM_BYTES:
             pdf.close()
             raise ToolError(
                 "This PDF expands to an unusually large amount of data inside, "
@@ -141,6 +162,71 @@ def _open_pdf(data: bytes, password: str = "", *, repair: bool = False) -> pikep
                 413,
             )
     return pdf
+
+
+def _decoded_size_capped(obj: pikepdf.Stream, cap: int) -> int:
+    """Decoded size of one stream, aborting past ``cap`` bytes.
+    FlateDecode is inflated with a hard output limit; other filters
+    (DCT/JPX/CCITT images) are bounded by the image pixel caps and
+    their raw size here."""
+    raw = obj.read_raw_bytes()
+    filters = obj.get("/Filter")
+    names = []
+    if filters is not None:
+        try:
+            names = [str(f) for f in filters]
+        except TypeError:
+            names = [str(filters)]
+    if "/FlateDecode" not in names:
+        return len(raw)
+    decompressor = zlib.decompressobj()
+    total = 0
+    view = memoryview(raw)
+    for start in range(0, len(raw), 65536):
+        chunk = decompressor.decompress(
+            bytes(view[start : start + 65536]), cap - total + 1
+        )
+        total += len(chunk)
+        if total > cap:
+            raise ToolError(
+                "This PDF expands to an unusually large amount of data inside, "
+                "so the tool refused it for safety.",
+                413,
+            )
+        while decompressor.unconsumed_tail:
+            chunk = decompressor.decompress(
+                decompressor.unconsumed_tail, cap - total + 1
+            )
+            total += len(chunk)
+            if total > cap:
+                raise ToolError(
+                    "This PDF expands to an unusually large amount of data "
+                    "inside, so the tool refused it for safety.",
+                    413,
+                )
+    return total
+
+
+def _signature_warning(pdf: pikepdf.Pdf) -> str:
+    """Rewriting a signed PDF invalidates its signature; say so."""
+    try:
+        root = pdf.Root
+        if "/Perms" in root:
+            return (
+                " Warning: this PDF carried a digital signature; rewriting "
+                "it invalidates that signature."
+            )
+        acro = root.get("/AcroForm")
+        if acro is not None:
+            for field_obj in acro.get("/Fields", []):
+                if field_obj.get("/FT") == pikepdf.Name.Sig:
+                    return (
+                        " Warning: this PDF carried a digital signature; "
+                        "rewriting it invalidates that signature."
+                    )
+    except Exception:
+        pass
+    return ""
 
 
 def _save(pdf: pikepdf.Pdf, **kwargs) -> bytes:
@@ -164,6 +250,7 @@ def protect_pdf(
     pdf = _open_pdf(data, current_password)
     try:
         pages = len(pdf.pages)
+        warning = _signature_warning(pdf)
         # Random owner password, discarded: permission flags stay
         # meaningful for readers that honour them, and nobody —
         # including us — keeps a master password for the file.
@@ -192,17 +279,19 @@ def protect_pdf(
         raise ToolError("Protection could not be verified, so nothing was returned.", 500)
     except pikepdf.PasswordError:
         pass
+    verify = pikepdf.open(io.BytesIO(out), password=pw)
+    verify.close()
     return ToolResult(
         out,
         pages,
         "Protected with AES-256 encryption. Anyone opening it needs your password. "
-        "Keep the password safe — it cannot be recovered for you.",
+        "Keep the password safe — it cannot be recovered for you." + warning,
         {"algorithm": "AES-256"},
     )
 
 
 def unlock_pdf(data: bytes, *, password: str) -> ToolResult:
-    pw = _check_password(password, required=True)
+    pw = _check_password(password, required=False)
     # Peek without password to give the right plain-words error.
     if b"%PDF-" not in data[:1024]:
         raise ToolError("This file does not look like a PDF (no PDF header found).", 400)
@@ -223,9 +312,25 @@ def unlock_pdf(data: bytes, *, password: str) -> ToolResult:
             "The file you picked is already an unprotected copy.",
             400,
         )
-    pdf = _open_pdf(data, pw)
+    try:
+        pdf = _open_pdf(data, pw)
+        restrictions_only = not pw  # opened with the empty password
+    except ToolError as first_error:
+        if pw:
+            # Restrictions-only PDFs have an empty user password;
+            # every reader opens them without asking. Trying the
+            # empty password is standard reader behaviour, not
+            # guessing: it is the one password such files declare.
+            try:
+                pdf = _open_pdf(data, "")
+            except ToolError:
+                raise first_error from None
+            restrictions_only = True
+        else:
+            raise
     try:
         pages = len(pdf.pages)
+        warning = _signature_warning(pdf)
         out = _save(pdf)  # saved without encryption
     finally:
         pdf.close()
@@ -237,7 +342,14 @@ def unlock_pdf(data: bytes, *, password: str) -> ToolResult:
     return ToolResult(
         out,
         pages,
-        "Password removed. This copy opens without a password — store it somewhere safe.",
+        (
+            "Restrictions removed (this PDF had no open password, only "
+            "usage restrictions). This copy opens without a password."
+            if restrictions_only
+            else "Password removed. This copy opens without a password — "
+            "store it somewhere safe."
+        )
+        + warning,
     )
 
 
@@ -255,6 +367,7 @@ def compress_pdf(data: bytes, *, level: str = "balanced", password: str = "") ->
     _check_password(password, required=False)
     max_dim, quality = _COMPRESS_LEVELS[level]
     pdf = _open_pdf(data, password)
+    warning = _signature_warning(pdf)
     images_changed = 0
     images_skipped = 0
     try:
@@ -269,6 +382,12 @@ def compress_pdf(data: bytes, *, level: str = "balanced", password: str = "") ->
                         continue
                     if obj.get("/ImageMask"):
                         continue
+                    # Never rewrite transparency masks or inverted
+                    # (Decode) images as plain RGB: that breaks
+                    # appearance silently.
+                    if obj.get("/SMask") is not None or "/Decode" in obj:
+                        images_skipped += 1
+                        continue
                     width, height = int(obj.Width), int(obj.Height)
                     if width * height > MAX_IMAGE_PIXELS:
                         images_skipped += 1
@@ -282,7 +401,19 @@ def compress_pdf(data: bytes, *, level: str = "balanced", password: str = "") ->
                         )
                     raw_len = len(obj.read_raw_bytes())
                     pil = pikepdf.PdfImage(obj).as_pil_image()
-                    if pil.mode in ("RGBA", "LA", "P") or pil.mode != "RGB":
+                    # Validate the DECODED size, not just the dict:
+                    # a lying /Width must not smuggle a huge image.
+                    if pil.width * pil.height > MAX_IMAGE_PIXELS:
+                        images_skipped += 1
+                        continue
+                    if pil.mode in ("RGBA", "LA") or (
+                        pil.mode == "P" and "transparency" in pil.info
+                    ):
+                        rgba = pil.convert("RGBA")
+                        background = Image.new("RGB", rgba.size, (255, 255, 255))
+                        background.paste(rgba, mask=rgba.split()[3])
+                        pil = background
+                    elif pil.mode != "RGB":
                         pil = pil.convert("RGB")
                     if max(pil.width, pil.height) > max_dim:
                         pil.thumbnail((max_dim, max_dim), Image.LANCZOS)
@@ -346,6 +477,7 @@ def compress_pdf(data: bytes, *, level: str = "balanced", password: str = "") ->
         note = f"Compressed at the {level} level — about {pct}% smaller, all {pages} pages kept."
         if images_changed:
             note += f" {images_changed} image(s) were recompressed."
+    note += warning
     return ToolResult(
         out,
         pages,
@@ -363,6 +495,7 @@ def repair_pdf(data: bytes, *, password: str = "") -> ToolResult:
     _check_password(password, required=False)
     pdf = _open_pdf(data, password, repair=True)
     try:
+        warning = _signature_warning(pdf)
         warnings = pdf.get_warnings()
         recovered = pikepdf.Pdf.new()
         kept = 0
@@ -399,6 +532,7 @@ def repair_pdf(data: bytes, *, password: str = "") -> ToolResult:
             f"No structural damage was found; all {kept} page(s) were rebuilt "
             "into a clean copy anyway."
         )
+    note += warning
     return ToolResult(
         out,
         kept,
@@ -410,10 +544,14 @@ def repair_pdf(data: bytes, *, password: str = "") -> ToolResult:
 def pdfa_style_pdf(data: bytes, *, password: str = "", title: str = "") -> ToolResult:
     _check_password(password, required=False)
     pdf = _open_pdf(data, password)
+    warning = _signature_warning(pdf)
     removed = []
     try:
         pages = len(pdf.pages)
         root = pdf.Root
+        if "/AF" in root:
+            del root.AF
+            removed.append("associated files")
         for key, label in (("/OpenAction", "open-actions"), ("/AA", "automatic actions")):
             if key in root:
                 del root[key]
@@ -432,6 +570,10 @@ def pdfa_style_pdf(data: bytes, *, password: str = "", title: str = "") -> ToolR
             del acro.XFA
             removed.append("XFA forms")
         for page in pdf.pages:
+            if "/AF" in page:
+                del page.AF
+                if "associated files" not in removed:
+                    removed.append("associated files")
             if "/AA" in page:
                 del page.AA
                 if "page actions" not in removed:
@@ -439,11 +581,17 @@ def pdfa_style_pdf(data: bytes, *, password: str = "", title: str = "") -> ToolR
             annots = page.get("/Annots")
             if annots is not None:
                 for annot in annots:
-                    for key in ("/A", "/AA"):
-                        if key in annot:
-                            del annot[key]
-                            if "annotation actions" not in removed:
-                                removed.append("annotation actions")
+                    # URI hyperlinks are archival-safe and kept;
+                    # other annotation actions are removed.
+                    action = annot.get("/A")
+                    if action is not None and action.get("/S") != pikepdf.Name.URI:
+                        del annot.A
+                        if "annotation actions" not in removed:
+                            removed.append("annotation actions")
+                    if "/AA" in annot:
+                        del annot.AA
+                        if "annotation actions" not in removed:
+                            removed.append("annotation actions")
         clean_title = (title or "").strip()[:200]
         if clean_title:
             pdf.docinfo["/Title"] = clean_title
@@ -469,6 +617,7 @@ def pdfa_style_pdf(data: bytes, *, password: str = "", title: str = "") -> ToolR
     )
     if removed:
         note += " Removed: " + ", ".join(removed) + "."
+    note += warning
     return ToolResult(out, pages, note, {"removed": ",".join(removed)})
 
 
@@ -543,19 +692,25 @@ def _resolve_public_ips(host: str, port: int, resolver=None) -> list[str]:
     return ips
 
 
-def _fetch_once(scheme: str, host: str, port: int, path: str, ips: list[str]):
+def _fetch_once(
+    scheme: str, host: str, port: int, path: str, ips: list[str], deadline: float
+):
     """Fetch one hop, connecting to a validated IP directly so DNS
     cannot change its answer between check and connect (rebinding).
     TLS still verifies the certificate against the hostname."""
     last_error: Exception | None = None
-    for ip in ips:
+    for ip in ips[:4]:  # cap serial connection attempts
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ToolError("That website took too long to answer.", 502)
+        timeout = min(WEB_SOCKET_TIMEOUT, remaining)
         sock = None
         try:
-            sock = socket.create_connection((ip, port), timeout=WEB_SOCKET_TIMEOUT)
+            sock = socket.create_connection((ip, port), timeout=timeout)
             if scheme == "https":
                 context = ssl.create_default_context()
                 sock = context.wrap_socket(sock, server_hostname=host)
-            conn = http.client.HTTPConnection(host, port, timeout=WEB_SOCKET_TIMEOUT)
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
             conn.sock = sock
             conn.request(
                 "GET",
@@ -569,11 +724,39 @@ def _fetch_once(scheme: str, host: str, port: int, path: str, ips: list[str]):
                 },
             )
             response = conn.getresponse()
-            body = response.read(WEB_MAX_BYTES + 1)
+            # Read in chunks against the deadline: a slow-drip
+            # server must not hold this thread past it (the socket
+            # timeout alone is per-recv, not total).
+            chunks = []
+            received = 0
+            while True:
+                if time.monotonic() > deadline:
+                    conn.close()
+                    raise ToolError("That website took too long to answer.", 502)
+                if sock is not None:
+                    try:
+                        sock.settimeout(
+                            max(
+                                0.1,
+                                min(WEB_SOCKET_TIMEOUT, deadline - time.monotonic()),
+                            )
+                        )
+                    except OSError:
+                        break  # peer closed; body is complete
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                received += len(chunk)
+                if received > WEB_MAX_BYTES:
+                    break
+            body = b"".join(chunks)
             headers = {k.lower(): v for k, v in response.getheaders()}
             status = response.status
             conn.close()
             return status, headers, body
+        except ToolError:
+            raise
         except Exception as exc:  # try next validated IP
             last_error = exc
             if sock is not None:
@@ -588,13 +771,19 @@ def _fetch_once(scheme: str, host: str, port: int, path: str, ips: list[str]):
     ) from last_error
 
 
-def fetch_public_page(url: str, *, _resolver=None, _allow_private: bool = False) -> tuple[str, str]:
+def fetch_public_page(
+    url: str,
+    *,
+    _resolver=None,
+    _allow_private: bool = False,
+    _deadline_seconds: float = WEB_DEADLINE_SECONDS,
+) -> tuple[str, str]:
     """Fetch a public page; return (final_url, html_text).
 
     ``_allow_private`` exists only so tests can use a local page; the
     HTTP endpoint never sets it.
     """
-    deadline = time.monotonic() + WEB_DEADLINE_SECONDS
+    deadline = time.monotonic() + _deadline_seconds
     current = url
     for _hop in range(WEB_MAX_REDIRECTS + 1):
         if time.monotonic() > deadline:
@@ -611,7 +800,7 @@ def fetch_public_page(url: str, *, _resolver=None, _allow_private: bool = False)
         else:
             scheme, host, port, path = _validate_web_url(current)
             ips = _resolve_public_ips(host, port, _resolver)
-        status, headers, body = _fetch_once(scheme, host, port, path, ips)
+        status, headers, body = _fetch_once(scheme, host, port, path, ips, deadline)
         if status in (301, 302, 303, 307, 308):
             location = headers.get("location")
             if not location:
@@ -638,6 +827,12 @@ def fetch_public_page(url: str, *, _resolver=None, _allow_private: bool = False)
         match = re.search(r"charset=([\w.-]+)", content_type)
         if match:
             charset = match.group(1)
+        else:
+            meta = re.search(
+                rb"<meta[^>]+charset=[\"']?([\w.-]+)", body[:4096], re.IGNORECASE
+            )
+            if meta:
+                charset = meta.group(1).decode("ascii", "replace")
         try:
             text = body.decode(charset, errors="replace")
         except LookupError:
@@ -706,7 +901,9 @@ def _pdf_escape(text: str) -> bytes:
     return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
 
-def render_text_pdf(title: str, source_url: str, blocks: list[tuple[int, str]]) -> tuple[bytes, int]:
+def render_text_pdf(
+    title: str, source_url: str, blocks: list[tuple[int, str]]
+) -> tuple[bytes, int, bool]:
     """Minimal, honest text-layout PDF (Helvetica, wrapped lines).
     No attempt at the page's visual design — stated in the UI."""
     page_w, page_h, margin = 595, 842, 48
@@ -726,7 +923,13 @@ def render_text_pdf(title: str, source_url: str, blocks: list[tuple[int, str]]) 
         # Rough Helvetica average char width ~0.5em.
         width = max(20, int(usable / (size * 0.5)))
         words, current = text.split(), ""
+        expanded: list[str] = []
         for word in words:
+            while len(word) > width:
+                expanded.append(word[:width])
+                word = word[width:]
+            expanded.append(word)
+        for word in expanded:
             if len(current) + len(word) + 1 > width and current:
                 lines.append((size, size >= 13, current))
                 current = word
@@ -739,12 +942,14 @@ def render_text_pdf(title: str, source_url: str, blocks: list[tuple[int, str]]) 
     pages: list[list[tuple[int, bool, str]]] = []
     page: list[tuple[int, bool, str]] = []
     y = page_h - margin
+    truncated = False
     for size, bold, text in lines:
         leading = size * 1.45
         if y - leading < margin and page:
             pages.append(page)
             page, y = [], page_h - margin
             if len(pages) >= WEB_MAX_PAGES:
+                truncated = True
                 break
         page.append((size, bold, text))
         y -= leading
@@ -815,7 +1020,7 @@ def render_text_pdf(title: str, source_url: str, blocks: list[tuple[int, str]]) 
         b"trailer\n<< /Size %d /Root %d 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF\n"
         % (len(objects) + 1, catalog_id, info_id, xref_at)
     )
-    return out.getvalue(), len(pages)
+    return out.getvalue(), len(pages), truncated
 
 
 def web_to_pdf(url: str, *, _resolver=None, _allow_private: bool = False) -> ToolResult:
@@ -834,22 +1039,36 @@ def web_to_pdf(url: str, *, _resolver=None, _allow_private: bool = False) -> Too
             "or a login, which this tool does not do).",
             422,
         )
-    data, pages = render_text_pdf(extractor.title, final_url, extractor.blocks)
-    return ToolResult(
-        data,
-        pages,
-        "Converted the page's text into a PDF. This is a basic text layout — "
-        "the page's design, images, and interactive parts are not included.",
-        {"final_host": urlsplit(final_url).hostname or ""},
+    data, pages, truncated = render_text_pdf(
+        extractor.title, final_url, extractor.blocks
     )
+    note = (
+        "Converted the page's text into a PDF. This is a basic text layout — "
+        "the page's design, images, and interactive parts are not included."
+    )
+    if truncated:
+        note += f" The page was long, so the PDF stops at {WEB_MAX_PAGES} pages."
+    all_text = extractor.title + "".join(text for _, text in extractor.blocks)
+    try:
+        all_text.encode("cp1252")
+    except UnicodeEncodeError:
+        note += (
+            " Some characters (non-Latin scripts or emoji) could not be "
+            "shown in this basic layout and appear as ? marks."
+        )
+    return ToolResult(data, pages, note)
 
 
 def caller_rate_key(forwarded_for: str | None, client_host: str | None) -> str:
     """Hashed caller key for rate limiting; the raw address is not
-    stored or logged. First forwarded hop wins (Render proxy)."""
+    stored or logged. Last forwarded hop wins (the hop the hosting
+    proxy appended); falls back to the connection peer."""
     raw = ""
     if forwarded_for:
-        raw = forwarded_for.split(",")[0].strip()
+        # Last hop: the one our hosting proxy appended. The first
+        # hop is client-controlled and rotating it must not mint a
+        # fresh rate-limit bucket.
+        raw = forwarded_for.split(",")[-1].strip()
     if not raw:
         raw = client_host or "unknown"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]

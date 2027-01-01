@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 import os
 import time
 from contextlib import asynccontextmanager
@@ -14,7 +15,6 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     FastAPI,
-    Form,
     HTTPException,
     Request,
     UploadFile,
@@ -137,7 +137,79 @@ class _UploadSizeLimitMiddleware:
     def __init__(self, app):
         self.app = app
 
+    async def _reject(self, send, status: int, detail: str) -> None:
+        import json as _json
+
+        body = _json.dumps({"detail": detail}).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"cache-control", b"no-store"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
     async def __call__(self, scope, receive, send):
+        if (
+            scope.get("type") == "http"
+            and scope.get("method") == "POST"
+            and str(scope.get("path", "")).startswith("/api/v1/pdf-tools/")
+        ):
+            # Issue #112: rate-limit, origin-check, and cap the body
+            # by counting bytes as they arrive — before any parsing.
+            # Chunked bodies get no free pass, and the buffered body
+            # (<=26 MB) is parsed in memory by the endpoint, so tool
+            # uploads never spool to disk.
+            headers = dict(scope.get("headers") or [])
+            origin = headers.get(b"origin", b"").decode("latin1")
+            host = headers.get(b"host", b"").decode("latin1")
+            if origin and host and origin.split("://", 1)[-1] != host:
+                await self._reject(send, 403, "Cross-site tool requests are not accepted.")
+                return
+            client = scope.get("client") or (None, None)
+            key = pdf_tools_server.caller_rate_key(
+                headers.get(b"x-forwarded-for", b"").decode("latin1") or None,
+                client[0],
+            )
+            if not check_pdf_tool_rate(key):
+                await self._reject(
+                    send,
+                    429,
+                    "Too many tool runs in a short time. Wait a minute and try again.",
+                )
+                return
+            body = bytearray()
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return
+                if message["type"] != "http.request":
+                    continue
+                body.extend(message.get("body", b""))
+                if len(body) > MAX_UPLOAD_BYTES + 1024 * 1024:
+                    await self._reject(
+                        send, 413, "This file is larger than the 25 MB server-tool limit."
+                    )
+                    return
+                if not message.get("more_body"):
+                    break
+            buffered = bytes(body)
+            sent = False
+
+            async def replay():
+                nonlocal sent
+                if sent:
+                    return {"type": "http.disconnect"}
+                sent = True
+                return {"type": "http.request", "body": buffered, "more_body": False}
+
+            await self.app(scope, replay, send)
+            return
         if scope.get("type") == "http" and scope.get("method") == "POST":
             headers = dict(scope.get("headers") or [])
             raw = headers.get(b"content-length")
@@ -557,16 +629,9 @@ def pdf_loves_me() -> FileResponse:
 # No filename, password, URL, or document text in logs.
 
 
-def _pdf_tool_rate_guard(request: Request) -> None:
-    key = pdf_tools_server.caller_rate_key(
-        request.headers.get("x-forwarded-for"),
-        request.client.host if request.client else None,
-    )
-    if not check_pdf_tool_rate(key):
-        raise HTTPException(
-            status_code=429,
-            detail="Too many tool runs in a short time. Wait a minute and try again.",
-        )
+# At most two tool jobs at once: pikepdf/Pillow work is CPU/memory
+# heavy and the free tier is one small process (issue #112 review).
+_PDF_TOOL_SEMAPHORE = threading.BoundedSemaphore(2)
 
 
 def _pdf_tool_response(
@@ -601,7 +666,9 @@ def _pdf_tool_response(
         "X-GT-Note": result.note.encode("ascii", "replace").decode("ascii")[:500],
     }
     for key, value in result.extra.items():
-        headers["X-GT-" + key.replace("_", "-").title()] = str(value)[:200]
+        headers["X-GT-" + key.replace("_", "-").title()] = (
+            str(value).encode("ascii", "replace").decode("ascii")[:200]
+        )
     return Response(
         content=result.data, media_type="application/pdf", headers=headers
     )
@@ -629,15 +696,97 @@ def _pdf_tool_error(tool: str, exc: pdf_tools_server.ToolError, started: float) 
     )
 
 
-async def _read_tool_upload(file: UploadFile) -> bytes:
-    data = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
+async def _parse_tool_form(request: Request) -> tuple[dict[str, str], bytes, str]:
+    """Parse the multipart form IN MEMORY (issue #112 review):
+    Starlette's UploadFile spools to disk past ~1 MB, which would
+    break the in-memory promise. The middleware already capped and
+    buffered the body; here it is parsed with python-multipart
+    callbacks and never touches disk. Returns (fields, file_bytes,
+    filename)."""
+    from multipart import MultipartParser
+    from multipart.multipart import parse_options_header
+
+    content_type = request.headers.get("content-type", "")
+    _media, params = parse_options_header(content_type)
+    boundary = params.get(b"boundary") or params.get("boundary")
+    if isinstance(boundary, str):
+        boundary = boundary.encode()
+    if not boundary:
+        raise pdf_tools_server.ToolError("That upload could not be understood.", 400)
+    body = await request.body()
+    fields: dict[str, str] = {}
+    file_bytes = b""
+    filename = "document.pdf"
+    current: dict = {}
+
+    def on_part_begin():
+        current.clear()
+        current["headers"] = {}
+        current["data"] = bytearray()
+
+    def on_header_field(data, start, end):
+        current["hf"] = current.get("hf", b"") + data[start:end]
+
+    def on_header_value(data, start, end):
+        current["hv"] = current.get("hv", b"") + data[start:end]
+
+    def on_header_end():
+        name = current.pop("hf", b"").decode("latin1").lower()
+        current["headers"][name] = current.pop("hv", b"").decode("latin1")
+
+    def on_part_data(data, start, end):
+        current["data"] += data[start:end]
+        if len(current["data"]) > MAX_UPLOAD_BYTES + 1024:
+            raise pdf_tools_server.ToolError(
+                "This file is larger than the 25 MB server-tool limit.", 413
+            )
+
+    def on_part_end():
+        nonlocal file_bytes, filename
+        disposition = current["headers"].get("content-disposition", "")
+        _disp, disp_params = parse_options_header(disposition)
+        name = disp_params.get(b"name") or disp_params.get("name") or b""
+        if isinstance(name, bytes):
+            name = name.decode("latin1")
+        raw_filename = disp_params.get(b"filename") or disp_params.get("filename")
+        if name == "file":
+            file_bytes = bytes(current["data"])
+            if raw_filename:
+                filename = (
+                    raw_filename.decode("utf-8", "replace")
+                    if isinstance(raw_filename, bytes)
+                    else str(raw_filename)
+                )
+        elif name:
+            fields[name] = bytes(current["data"]).decode("utf-8", "replace")[:512]
+
+    parser = MultipartParser(
+        boundary,
+        {
+            "on_part_begin": on_part_begin,
+            "on_header_field": on_header_field,
+            "on_header_value": on_header_value,
+            "on_header_end": on_header_end,
+            "on_part_data": on_part_data,
+            "on_part_end": on_part_end,
+        },
+    )
+    try:
+        parser.write(body)
+        parser.finalize()
+    except pdf_tools_server.ToolError:
+        raise
+    except Exception:
+        raise pdf_tools_server.ToolError(
+            "That upload could not be understood.", 400
+        ) from None
+    if not file_bytes:
+        raise pdf_tools_server.ToolError("Choose a PDF file first.", 400)
+    if len(file_bytes) > MAX_UPLOAD_BYTES:
         raise pdf_tools_server.ToolError(
             "This file is larger than the 25 MB server-tool limit.", 413
         )
-    if not data:
-        raise pdf_tools_server.ToolError("That file is empty.", 400)
-    return data
+    return fields, file_bytes, filename
 
 
 def _tool_download_name(original: str | None, suffix: str) -> str:
@@ -646,124 +795,116 @@ def _tool_download_name(original: str | None, suffix: str) -> str:
     return f"{(stem or 'document')[:80]}-{suffix}.pdf"
 
 
-@app.post("/api/v1/pdf-tools/protect")
-async def pdf_tool_protect(
-    request: Request,
-    file: UploadFile,
-    password: str = Form(...),
-    current_password: str = Form(""),
-    allow_print: bool = Form(True),
-    allow_copy: bool = Form(True),
-):
+async def _run_pdf_tool(tool: str, request: Request, operation, suffix: str):
+    """Shared endpoint body: parse in memory, bound concurrency,
+    map every failure to a plain-words ToolError (never a bare 500
+    with a traceback that could carry user data)."""
     started = time.perf_counter()
-    _pdf_tool_rate_guard(request)
-    try:
-        data = await _read_tool_upload(file)
-        result = await run_in_threadpool(pdf_tools_server.protect_pdf, 
-            data,
-            password=password,
-            current_password=current_password,
-            allow_print=allow_print,
-            allow_copy=allow_copy,
+    if not _PDF_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(
+            tool,
+            pdf_tools_server.ToolError(
+                "The PDF tools are busy right now. Wait a few seconds and try again.",
+                429,
+            ),
+            started,
         )
+    try:
+        fields, data, filename = await _parse_tool_form(request)
+        result = await run_in_threadpool(operation, data, fields)
     except pdf_tools_server.ToolError as exc:
-        return _pdf_tool_error("protect", exc, started)
+        return _pdf_tool_error(tool, exc, started)
+    except Exception:
+        return _pdf_tool_error(
+            tool,
+            pdf_tools_server.ToolError(
+                "GroundTruth could not finish this tool run. Nothing was "
+                "stored; check the file and try again.",
+                500,
+            ),
+            started,
+        )
+    finally:
+        _PDF_TOOL_SEMAPHORE.release()
     return _pdf_tool_response(
-        "protect",
+        tool,
         result,
-        download_name=_tool_download_name(file.filename, "protected"),
+        download_name=_tool_download_name(filename, suffix),
         started=started,
         input_bytes=len(data),
+    )
+
+
+def _bool_field(fields: dict[str, str], name: str, default: bool) -> bool:
+    value = fields.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ("true", "1", "yes", "on")
+
+
+@app.post("/api/v1/pdf-tools/protect")
+async def pdf_tool_protect(request: Request):
+    return await _run_pdf_tool(
+        "protect",
+        request,
+        lambda data, f: pdf_tools_server.protect_pdf(
+            data,
+            password=f.get("password", ""),
+            current_password=f.get("current_password", ""),
+            allow_print=_bool_field(f, "allow_print", True),
+            allow_copy=_bool_field(f, "allow_copy", True),
+        ),
+        "protected",
     )
 
 
 @app.post("/api/v1/pdf-tools/unlock")
-async def pdf_tool_unlock(
-    request: Request,
-    file: UploadFile,
-    password: str = Form(...),
-):
-    started = time.perf_counter()
-    _pdf_tool_rate_guard(request)
-    try:
-        data = await _read_tool_upload(file)
-        result = await run_in_threadpool(pdf_tools_server.unlock_pdf, data, password=password)
-    except pdf_tools_server.ToolError as exc:
-        return _pdf_tool_error("unlock", exc, started)
-    return _pdf_tool_response(
+async def pdf_tool_unlock(request: Request):
+    return await _run_pdf_tool(
         "unlock",
-        result,
-        download_name=_tool_download_name(file.filename, "unlocked"),
-        started=started,
-        input_bytes=len(data),
+        request,
+        lambda data, f: pdf_tools_server.unlock_pdf(
+            data, password=f.get("password", "")
+        ),
+        "unlocked",
     )
 
 
 @app.post("/api/v1/pdf-tools/compress")
-async def pdf_tool_compress(
-    request: Request,
-    file: UploadFile,
-    level: str = Form("balanced"),
-    password: str = Form(""),
-):
-    started = time.perf_counter()
-    _pdf_tool_rate_guard(request)
-    try:
-        data = await _read_tool_upload(file)
-        result = await run_in_threadpool(pdf_tools_server.compress_pdf, data, level=level, password=password)
-    except pdf_tools_server.ToolError as exc:
-        return _pdf_tool_error("compress", exc, started)
-    return _pdf_tool_response(
+async def pdf_tool_compress(request: Request):
+    return await _run_pdf_tool(
         "compress",
-        result,
-        download_name=_tool_download_name(file.filename, "compressed"),
-        started=started,
-        input_bytes=len(data),
+        request,
+        lambda data, f: pdf_tools_server.compress_pdf(
+            data, level=f.get("level", "balanced"), password=f.get("password", "")
+        ),
+        "compressed",
     )
 
 
 @app.post("/api/v1/pdf-tools/repair")
-async def pdf_tool_repair(
-    request: Request,
-    file: UploadFile,
-    password: str = Form(""),
-):
-    started = time.perf_counter()
-    _pdf_tool_rate_guard(request)
-    try:
-        data = await _read_tool_upload(file)
-        result = await run_in_threadpool(pdf_tools_server.repair_pdf, data, password=password)
-    except pdf_tools_server.ToolError as exc:
-        return _pdf_tool_error("repair", exc, started)
-    return _pdf_tool_response(
+async def pdf_tool_repair(request: Request):
+    return await _run_pdf_tool(
         "repair",
-        result,
-        download_name=_tool_download_name(file.filename, "repaired"),
-        started=started,
-        input_bytes=len(data),
+        request,
+        lambda data, f: pdf_tools_server.repair_pdf(
+            data, password=f.get("password", "")
+        ),
+        "repaired",
     )
 
 
 @app.post("/api/v1/pdf-tools/pdfa-style")
-async def pdf_tool_pdfa_style(
-    request: Request,
-    file: UploadFile,
-    password: str = Form(""),
-):
-    started = time.perf_counter()
-    _pdf_tool_rate_guard(request)
-    try:
-        data = await _read_tool_upload(file)
-        title = Path(file.filename or "").stem.replace("-", " ").replace("_", " ")
-        result = await run_in_threadpool(pdf_tools_server.pdfa_style_pdf, data, password=password, title=title)
-    except pdf_tools_server.ToolError as exc:
-        return _pdf_tool_error("pdfa-style", exc, started)
-    return _pdf_tool_response(
+async def pdf_tool_pdfa_style(request: Request):
+    # No filename-derived title: the user's filename must not leak
+    # into document metadata they may share (issue #112 review).
+    return await _run_pdf_tool(
         "pdfa-style",
-        result,
-        download_name=_tool_download_name(file.filename, "pdfa-style"),
-        started=started,
-        input_bytes=len(data),
+        request,
+        lambda data, f: pdf_tools_server.pdfa_style_pdf(
+            data, password=f.get("password", "")
+        ),
+        "pdfa-style",
     )
 
 
@@ -774,11 +915,31 @@ class WebToPdfRequest(BaseModel):
 @app.post("/api/v1/pdf-tools/web-to-pdf")
 async def pdf_tool_web_to_pdf(request: Request, payload: WebToPdfRequest):
     started = time.perf_counter()
-    _pdf_tool_rate_guard(request)
+    if not _PDF_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(
+            "web-to-pdf",
+            pdf_tools_server.ToolError(
+                "The PDF tools are busy right now. Wait a few seconds and try again.",
+                429,
+            ),
+            started,
+        )
     try:
         result = await run_in_threadpool(pdf_tools_server.web_to_pdf, payload.url)
     except pdf_tools_server.ToolError as exc:
         return _pdf_tool_error("web-to-pdf", exc, started)
+    except Exception:
+        return _pdf_tool_error(
+            "web-to-pdf",
+            pdf_tools_server.ToolError(
+                "GroundTruth could not finish this tool run. Nothing was "
+                "stored; check the address and try again.",
+                500,
+            ),
+            started,
+        )
+    finally:
+        _PDF_TOOL_SEMAPHORE.release()
     return _pdf_tool_response(
         "web-to-pdf",
         result,

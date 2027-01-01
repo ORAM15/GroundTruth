@@ -14,8 +14,8 @@ dependencies = [
   "pgvector>=0.4,<1",
   "httpx>=0.28,<1",
   "pyjwt[crypto]>=2.10,<3",
-  "pikepdf>=9,<11",
-  "Pillow>=11,<14",
+  "pikepdf>=10.21,<11",
+  "Pillow>=13,<14",
 ]
 
 [project.optional-dependencies]

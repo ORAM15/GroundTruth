@@ -355,13 +355,17 @@ def _check_rate(key: str, limit: int, window: float, now) -> bool:
     moment = time.monotonic() if now is None else now
     with _RATE_LOCK:
         # Prune expired keys so rotating caller keys cannot grow the
-        # table without bound.
-        for stale in [
-            k
-            for k, hits in _RATE_HITS.items()
-            if not hits or hits[-1] <= moment - window
-        ]:
-            del _RATE_HITS[stale]
+        # table without bound. Full scan only when the table is
+        # large; hard cap refuses brand-new keys past it.
+        if len(_RATE_HITS) > 1000:
+            for stale in [
+                k
+                for k, hits in _RATE_HITS.items()
+                if not hits or hits[-1] <= moment - window
+            ]:
+                del _RATE_HITS[stale]
+            if key not in _RATE_HITS and len(_RATE_HITS) >= 10000:
+                return False
         hits = _RATE_HITS.setdefault(key, deque())
         while hits and hits[0] <= moment - window:
             hits.popleft()

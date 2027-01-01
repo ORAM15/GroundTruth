@@ -324,7 +324,7 @@ def test_tool_logs_never_contain_password_filename_or_url(client, caplog):
         )
         client.post(
             "/api/v1/pdf-tools/web-to-pdf",
-            json={"url": "https://example.com/private-path"},
+            json={"url": "http://127.0.0.1/private-path"},
         )
     logs = "\n".join(r.getMessage() for r in caplog.records)
     assert "pdf_tool_observability" in logs
@@ -382,3 +382,167 @@ def test_node_8c_unit_tests_pass():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "fail 0" in result.stdout
+
+
+# --- reviewer regression tests (issue #112 security review) -----------
+
+
+def test_stream_bomb_refused_by_decoded_size(monkeypatch):
+    monkeypatch.setattr(tools, "MAX_DECODED_STREAM_BYTES", 1_000_000)
+    pdf = pikepdf.Pdf.new()
+    page = pdf.add_blank_page()
+    page.Contents = pdf.make_stream(b"\x00" * 5_000_000)  # flate: tiny on disk
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=True)
+    assert len(buf.getvalue()) < 100_000
+    with pytest.raises(tools.ToolError, match="expands to an unusually large"):
+        tools.compress_pdf(buf.getvalue(), level="light")
+
+
+def test_chunked_oversized_body_rejected_before_parsing(client):
+    def gen():
+        yield b"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n\r\n"
+        chunk = b"%PDF-" + b"A" * (1024 * 1024)
+        for _ in range(30):
+            yield chunk
+        yield b"\r\n--x--\r\n"
+
+    resp = client.post(
+        "/api/v1/pdf-tools/protect",
+        content=gen(),
+        headers={"content-type": "multipart/form-data; boundary=x"},
+    )
+    assert resp.status_code == 413
+
+
+def test_xff_first_hop_rotation_does_not_mint_buckets(client, monkeypatch):
+    monkeypatch.setenv("GT_PDF_TOOL_RATE_LIMIT", "1")
+    # Same last hop (proxy-appended), rotating first hop: one bucket.
+    first = client.post(
+        "/api/v1/pdf-tools/web-to-pdf",
+        json={"url": "http://127.0.0.1/admin"},
+        headers={"x-forwarded-for": "1.1.1.1, 198.51.100.7"},
+    )
+    second = client.post(
+        "/api/v1/pdf-tools/web-to-pdf",
+        json={"url": "http://127.0.0.1/admin"},
+        headers={"x-forwarded-for": "2.2.2.2, 198.51.100.7"},
+    )
+    assert first.status_code == 400
+    assert second.status_code == 429
+
+
+def test_cross_site_origin_rejected(client):
+    resp = client.post(
+        "/api/v1/pdf-tools/web-to-pdf",
+        json={"url": "https://example.com/"},
+        headers={"origin": "https://evil.example"},
+    )
+    assert resp.status_code == 403
+
+
+def test_web_slow_drip_hits_deadline():
+    class Drip(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            import time as _time
+
+            for _ in range(50):
+                try:
+                    self.wfile.write(b"<p>drip</p>")
+                    self.wfile.flush()
+                except Exception:
+                    return
+                _time.sleep(0.4)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Drip)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(tools.ToolError, match="too long"):
+            tools.fetch_public_page(
+                f"http://127.0.0.1:{server.server_port}/",
+                _allow_private=True,
+                _deadline_seconds=1.5,
+            )
+    finally:
+        server.shutdown()
+
+
+def test_redirect_target_revalidated(monkeypatch):
+    calls = []
+
+    def fake_fetch(scheme, host, port, path, ips, deadline):
+        calls.append(host)
+        return 302, {"location": "http://127.0.0.1/admin"}, b""
+
+    monkeypatch.setattr(tools, "_fetch_once", fake_fetch)
+    real_resolve = tools._resolve_public_ips
+    monkeypatch.setattr(
+        tools,
+        "_resolve_public_ips",
+        lambda host, port, resolver=None: (
+            real_resolve(host, port) if host[0].isdigit() else ["93.184.216.34"]
+        ),
+    )
+    with pytest.raises(tools.ToolError, match="private network"):
+        tools.fetch_public_page("https://public.example/start")
+    assert calls == ["public.example"]  # never fetched the private target
+
+
+def test_removed_payload_absent_from_output_bytes():
+    pdf = pikepdf.open(io.BytesIO(text_pdf(1)))
+    pdf.Root.Names = pdf.make_indirect(
+        pikepdf.Dictionary(
+            EmbeddedFiles=pdf.make_indirect(
+                pikepdf.Dictionary(
+                    Names=pikepdf.Array(
+                        [
+                            pikepdf.String("x"),
+                            pdf.make_indirect(
+                                pikepdf.Dictionary(
+                                    EF=pikepdf.Dictionary(
+                                        F=pdf.make_stream(b"SECRET-PAYLOAD-12345")
+                                    )
+                                )
+                            ),
+                        ]
+                    )
+                )
+            )
+        )
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    assert b"SECRET-PAYLOAD-12345" in buf.getvalue()
+    assert b"SECRET-PAYLOAD-12345" not in tools.pdfa_style_pdf(buf.getvalue()).data
+    assert (
+        b"SECRET-PAYLOAD-12345"
+        not in tools.compress_pdf(buf.getvalue(), level="strong").data
+    )
+
+
+def test_signature_warning_and_restrictions_only_unlock():
+    pdf = pikepdf.open(io.BytesIO(text_pdf(1)))
+    pdf.Root.Perms = pikepdf.Dictionary(DocMDP=pdf.make_indirect(pikepdf.Dictionary()))
+    buf = io.BytesIO()
+    pdf.save(buf)
+    assert "invalidates that signature" in tools.compress_pdf(buf.getvalue()).note
+
+    # Restrictions-only: empty user password, owner password set.
+    pdf = pikepdf.open(io.BytesIO(text_pdf(1)))
+    out = io.BytesIO()
+    pdf.save(
+        out,
+        encryption=pikepdf.Encryption(
+            owner="owner-secret", user="", R=6,
+            allow=pikepdf.Permissions(extract=False),
+        ),
+    )
+    result = tools.unlock_pdf(out.getvalue(), password="")
+    assert "Restrictions removed" in result.note
+    assert not PdfReader(io.BytesIO(result.data)).is_encrypted

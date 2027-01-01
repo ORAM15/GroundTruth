@@ -398,7 +398,7 @@
         "but they are not a lock against someone who has the password. " +
         "If you forget the password, nobody can recover the file for you."));
     } else if (tool.id === "unlock") {
-      add(field("PDF password", passwordInput("opt-password", "current-password")));
+      add(field("PDF password (blank if it only has restrictions)", passwordInput("opt-password", "current-password")));
       add(note("Only the password you type is tried — this tool does not guess, " +
         "brute-force, or crack passwords. Use it on PDFs you own or may open."));
     } else if (tool.id === "compress") {
@@ -1531,6 +1531,20 @@
    * over HTTPS to GroundTruth, processed in memory, never stored,
    * and cleared from the form after the run. */
   async function runServerTool(toolId) {
+    try {
+      return await runServerToolInner(toolId);
+    } finally {
+      // Clear password fields whatever happened, including a
+      // rejected fetch (offline/abort).
+      ["opt-new-password", "opt-confirm-password", "opt-current-password", "opt-password"]
+        .forEach(function (id) {
+          var node = document.getElementById(id);
+          if (node) node.value = "";
+        });
+    }
+  }
+
+  async function runServerToolInner(toolId) {
     var entry = state.files[0];
     var response;
     if (toolId === "web-to-pdf") {
@@ -1552,7 +1566,6 @@
         form.append("allow_print", document.getElementById("opt-allow-print").checked ? "true" : "false");
         form.append("allow_copy", document.getElementById("opt-allow-copy").checked ? "true" : "false");
       } else if (toolId === "unlock") {
-        if (!opt("opt-password")) throw plainError("Type the PDF password first.");
         form.append("password", opt("opt-password"));
       } else if (toolId === "compress") {
         form.append("level", opt("opt-level"));
@@ -1562,12 +1575,7 @@
       }
       response = await fetch("/api/v1/pdf-tools/" + toolId, { method: "POST", body: form });
     }
-    // Clear password fields whatever happened.
-    ["opt-new-password", "opt-confirm-password", "opt-current-password", "opt-password"]
-      .forEach(function (id) {
-        var node = document.getElementById(id);
-        if (node) node.value = "";
-      });
+
     if (!response.ok) {
       var detail = "";
       try {

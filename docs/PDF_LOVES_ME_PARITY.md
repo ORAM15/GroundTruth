@@ -82,4 +82,5 @@ Client tools never upload. Server tools process in memory, store
 nothing, and log counts only (tool, sizes, pages, latency — never
 filenames, passwords, URLs, or document text). AI tools send only
 extracted/pasted text to GroundTruth and Google Gemini, not stored
-or logged; the UI warns against personal/sensitive documents.
+or logged by GroundTruth (Google's own terms apply to Gemini
+processing); the UI warns against personal/sensitive documents.

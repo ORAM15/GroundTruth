@@ -620,7 +620,8 @@
           "the result says so."));
       }
       add(note("Upload notice: only the extracted or pasted text is sent to GroundTruth " +
-        "and Google Gemini, in memory, not stored or logged. The PDF file itself never " +
+        "and Google Gemini, in memory, not stored or logged by GroundTruth " +
+        "(Google\u2019s own terms apply to Gemini processing). The PDF file itself never " +
         "uploads. Do not use AI tools on personal or sensitive documents."));
     } else if (tool.id === "workflow") {
       var preset = selectInput("opt-workflow-preset", [
@@ -663,7 +664,7 @@
         "and says which step failed; earlier steps are not silently kept as the result. " +
         "Browser steps (merge/rotate/numbers/watermark) never upload; compress/repair/" +
         "PDF/A-style/unlock/protect upload to GroundTruth in memory, not stored. " +
-        "Put Protect last: later browser steps cannot open a protected PDF."));
+        "Protect must be the last step: a later step would open the protected file and save an unprotected result, so the workflow refuses that order."));
     }
     if (tool.server && tool.kind !== "ai") {
       add(note("Upload notice: this tool sends " +
@@ -967,8 +968,10 @@
         hint = "Click on the page where the signature should go.";
       }
       setStatus(hint || (state.files.length || (state.tool && state.tool.kind === "web")
-        ? (state.tool.kind === "ai"
-            ? "Ready — extracted text will upload to GroundTruth + Gemini (not stored)."
+        ? (state.tool.id === "workflow"
+            ? "Ready — browser steps stay here; compress/repair/PDF/A-style/unlock/protect steps upload (in memory, not stored)."
+            : state.tool.kind === "ai"
+            ? "Ready — extracted text will upload to GroundTruth + Gemini (not stored by GroundTruth)."
             : state.tool.server
             ? "Ready — this tool uploads to GroundTruth (in memory, not stored)."
             : "Ready — runs in your browser.")
@@ -986,6 +989,9 @@
   }
 
   function showResult(blob, filename, noteText) {
+    if (filename === state.files[0].name) {
+      filename = outputName("-workflow", ".pdf");
+    }
     showDownloads([{ blob: blob, filename: filename }], noteText);
   }
 
@@ -1037,9 +1043,14 @@
           { type: "application/pdf" });
         selectTool(next, true);
         await addFiles([file]);
-        setStatus("Result carried into " + next.name +
-          " — no re-upload needed." +
-          (next.min > 1 ? " Add at least one more file to run it." : ""));
+        if (state.files.length) {
+          setStatus("Result carried into " + next.name +
+            " — no re-upload needed." +
+            (next.min > 1 ? " Add at least one more file to run it." : ""));
+        } else {
+          setStatus("That result could not be opened by " + next.name +
+            " — see the message above. Download it and pick a tool that accepts it.");
+        }
       });
       chain.appendChild(go);
       resultBox.appendChild(chain);
@@ -1094,7 +1105,7 @@
   /* Text layer per page: [{lines:[{text,size}]}]. Lines grouped by
    * vertical position; size from the text transform (for the basic
    * Markdown heading guess). Scanned pages yield no lines. */
-  async function extractPages(entry, onPage) {
+  async function extractPages(entry, onPage, maxPages) {
     if (entry.pageCount > 500) {
       throw plainError("This PDF has " + entry.pageCount + " pages. Text tools here handle " +
         "at most 500 pages at a time — split it first, then extract each part.");
@@ -1102,7 +1113,8 @@
     var pdf = await openPdfJs(entry);
     try {
       var pages = [];
-      for (var p = 1; p <= pdf.numPages; p++) {
+      var limit = maxPages ? Math.min(pdf.numPages, maxPages) : pdf.numPages;
+      for (var p = 1; p <= limit; p++) {
         var page = await pdf.getPage(p);
         var content = await page.getTextContent();
         var rows = [];
@@ -1995,7 +2007,7 @@
     var data = null;
     try { data = await response.json(); } catch (e) { data = null; }
     if (!response.ok) {
-      throw plainError((data && data.detail) ||
+      throw plainError((data && typeof data.detail === "string" && data.detail) ||
         "GroundTruth could not finish this AI run. Nothing was stored; try again in a minute.");
     }
     return data;
@@ -2240,6 +2252,10 @@
    * stated in the result; the server enforces the same caps. */
   async function aiPages() {
     var pasted = opt("opt-ai-text").trim();
+    if (state.files.length && pasted) {
+      throw plainError("You picked a PDF and pasted text — remove one so it is " +
+        "clear which document to use.");
+    }
     if (!state.files.length && pasted) {
       return { pages: [{ page: 1, text: pasted.slice(0, AI_MAX_CHARS) }],
         truncated: pasted.length > AI_MAX_CHARS, totalPages: 1, source: "pasted text" };
@@ -2249,7 +2265,7 @@
     setStatus("Extracting text in your browser…");
     var extracted = await extractPages(entry, function (p, t) {
       setProgress(p / t * 0.5);
-    });
+    }, AI_MAX_PAGES);
     var pages = [];
     var chars = 0;
     var truncated = extracted.length > AI_MAX_PAGES;
@@ -2267,8 +2283,8 @@
       throw plainError("This PDF has no text layer to read — it is probably scanned " +
         "images. Run the OCR PDF tool first, then use the searchable copy here.");
     }
-    return { pages: pages, truncated: truncated,
-      totalPages: extracted.length, source: entry.name };
+    return { pages: pages, truncated: truncated || entry.pageCount > AI_MAX_PAGES,
+      totalPages: entry.pageCount, source: entry.name };
   }
 
   function pageRefs(pages) {
@@ -2308,7 +2324,7 @@
         " characters were summarised (AI cap) — the rest was cut. Split the PDF to summarise the remainder."
       : "";
     var wrap = el("div", "plm-ai-result");
-    wrap.appendChild(el("h3", "plm-ai-heading", "Overview"));
+    wrap.appendChild(el("h3", "plm-ai-heading", "Overview (AI-written — verify)"));
     wrap.appendChild(el("p", null, result.overview));
     if (result.key_points.length) {
       wrap.appendChild(el("h3", "plm-ai-heading", "Key points"));
@@ -2337,8 +2353,9 @@
         filename: base + ".md", label: "Download summary (.md)" },
       { blob: new Blob([markdown.replace(/^#+ /gm, "")], { type: "text/plain" }),
         filename: base + ".txt", label: "Download summary (.txt)" }
-    ], "Summary of " + result.pages_used + " page(s), every point page-referenced " +
-      "and checked. AI can still misread — verify important points. " + truncatedNote,
+    ], "Summary of " + result.pages_used + " page(s); every point\u2019s page " +
+      "reference was checked to exist in the supplied pages. AI can still " +
+      "misread — verify important points. " + truncatedNote,
       wrap);
   }
 
@@ -2358,7 +2375,9 @@
         font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
       }
       pages.forEach(function (pg) {
-        font.encodeText(pg.text.replace(/\s+/g, " ").slice(0, 500));
+        // Probe the FULL text: a PDF missing lines silently is
+        // worse than no PDF (txt/md always carry everything).
+        font.encodeText(pg.text.replace(/\s+/g, " "));
       });
     } catch (e) {
       return null;
@@ -2379,6 +2398,11 @@
         var line = "";
         var lines = [];
         words.forEach(function (word) {
+          while (word.length > 60) {
+            if (line) { lines.push(line); line = ""; }
+            lines.push(word.slice(0, 60));
+            word = word.slice(60);
+          }
           var trial = line ? line + " " + word : word;
           var width;
           try { width = font.widthOfTextAtSize(trial, size); }
@@ -2523,6 +2547,13 @@
       .filter(function (step) { return step && step !== "none"; });
     if (steps.length < 2) {
       throw plainError("Choose at least 2 steps for the workflow (or pick a preset).");
+    }
+    if (steps.indexOf("protect") >= 0 &&
+        steps.indexOf("protect") !== steps.length - 1) {
+      var pwEarly = document.getElementById("opt-workflow-password");
+      if (pwEarly) pwEarly.value = "";
+      throw plainError("Protect must be the last step — a later step would " +
+        "open the protected file and save an unprotected result.");
     }
     if (steps.indexOf("merge") > 0) {
       throw plainError("Merge can only be step 1 — it combines your picked files first.");
@@ -3219,7 +3250,9 @@
     renderFiles();
     updateRunState();
     setProgress(0);
-    setStatus(state.tool.server
+    setStatus(state.tool.id === "workflow"
+      ? "Running workflow steps…"
+      : state.tool.server
       ? "Uploading to GroundTruth — processed in memory, not stored…"
       : "Working in your browser…");
     try {

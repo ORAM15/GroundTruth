@@ -21,6 +21,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -36,6 +37,7 @@ from groundtruth.api.auth import (
     AuthUnavailable,
     Principal,
     auth_misconfigured,
+    check_ai_global_rate,
     check_ai_tool_rate,
     check_pdf_tool_rate,
     check_query_rate,
@@ -185,6 +187,14 @@ class _UploadSizeLimitMiddleware:
                     "Too many tool runs in a short time. Wait a minute and try again.",
                 )
                 return
+            # AI routes carry extracted text only (<=60k chars), so
+            # they get a far tighter body cap than file tools and
+            # cannot make the server buffer 26 MB per request.
+            body_cap = (
+                512 * 1024
+                if str(scope.get("path", "")).startswith("/api/v1/pdf-tools/ai-")
+                else MAX_UPLOAD_BYTES + 1024 * 1024
+            )
             body = bytearray()
             while True:
                 message = await receive()
@@ -193,9 +203,12 @@ class _UploadSizeLimitMiddleware:
                 if message["type"] != "http.request":
                     continue
                 body.extend(message.get("body", b""))
-                if len(body) > MAX_UPLOAD_BYTES + 1024 * 1024:
+                if len(body) > body_cap:
                     await self._reject(
-                        send, 413, "This file is larger than the 25 MB server-tool limit."
+                        send, 413,
+                        "This request is larger than the AI text limit."
+                        if body_cap < MAX_UPLOAD_BYTES
+                        else "This file is larger than the 25 MB server-tool limit.",
                     )
                     return
                 if not message.get("more_body"):
@@ -247,6 +260,22 @@ class _UploadSizeLimitMiddleware:
 
 
 app.add_middleware(_UploadSizeLimitMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(request: Request, exc: RequestValidationError):
+    """Pydantic/FastAPI validation errors normally echo the submitted
+    input — on pdf-tools routes that input can be document text, so
+    it is never reflected back (issue #116 review). Other routes
+    keep the default error shape (without this handler's wording)."""
+    if request.url.path.startswith("/api/v1/pdf-tools/"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "That tool request could not be understood. "
+                               "Check the file or text and try again."},
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 
 # Content-Security-Policy (issue #102). The page is same-origin
@@ -1207,19 +1236,25 @@ class AiTranslateRequest(BaseModel):
     language: str = Field(default="hi", max_length=10)
 
 
+# AI runs get their own single slot: a slow Gemini call must not
+# block the CPU PDF tools behind the shared semaphore.
+_AI_TOOL_SEMAPHORE = threading.BoundedSemaphore(1)
+
+
 async def _run_ai_tool(tool: str, request: Request, operation):
     started = time.perf_counter()
+    if not _AI_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "An AI run is already in progress. Wait a few seconds and try again.",
+            429), started)
     headers = request.headers
     key = pdf_tools_server.caller_rate_key(
         headers.get("x-forwarded-for"), request.client.host if request.client else None)
-    if not check_ai_tool_rate(key):
+    if not check_ai_tool_rate(key) or not check_ai_global_rate():
+        _AI_TOOL_SEMAPHORE.release()
         return _pdf_tool_error(tool, pdf_tools_server.ToolError(
             "Too many AI runs in a short time — the free AI quota is "
             "shared. Wait a minute and try again.", 429), started)
-    if not _PDF_TOOL_SEMAPHORE.acquire(blocking=False):
-        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
-            "The PDF tools are busy right now. Wait a few seconds and try again.",
-            429), started)
     try:
         result = await run_in_threadpool(operation)
     except pdf_tools_server.ToolError as exc:
@@ -1229,7 +1264,7 @@ async def _run_ai_tool(tool: str, request: Request, operation):
             "GroundTruth could not finish this AI run. Nothing was "
             "stored; try again in a minute.", 500), started)
     finally:
-        _PDF_TOOL_SEMAPHORE.release()
+        _AI_TOOL_SEMAPHORE.release()
     logger.info("pdf_tool_observability %s", json.dumps({
         "event": "pdf_tool", "tool": tool, "status_code": 200,
         "pages": result.get("pages_used", 0),

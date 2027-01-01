@@ -27,7 +27,7 @@ from groundtruth.generation import GenerationError
 # it did; direct API callers over the caps are refused plainly.
 MAX_PAGES = 60
 MAX_CHARS = 60_000
-MAX_PAGE_CHARS = 20_000
+MAX_PAGE_CHARS = 60_000  # one dense page may carry the whole budget
 MIN_CHARS = 40
 
 LANGUAGES = {
@@ -100,8 +100,10 @@ def _data_block(pages: list[dict]) -> str:
     for item in pages:
         # A page that itself contains the end marker must not be able
         # to close the data block early and pose as instructions.
-        text = item["text"].replace(_DATA_BEGIN, "[marker]").replace(
-            _DATA_END, "[marker]")
+        text = re.sub(r"<<<[^>]*DOCUMENT_DATA[^>]*>>>", "[marker]", item["text"])
+        # Spoofed page headers inside page text must not pose as
+        # real page boundaries.
+        text = re.sub(r"\[Page\s+\d+\]", "(page mention)", text)
         parts.append(f"[Page {item['page']}]\n{text}")
     parts.append(_DATA_END)
     return "\n\n".join(parts)
@@ -191,12 +193,12 @@ def _clean_point(point: object, valid_pages: set[int]) -> dict | None:
             return None
         if ref not in refs:
             refs.append(ref)
-    return {"text": text.strip()[:2000], "pages": sorted(refs)}
+    return {"text": text.strip()[:1000], "pages": sorted(refs)}
 
 
 def validate_summary(raw: str, pages: list[dict]) -> dict:
     parsed = _parse_json(raw)
-    valid = {p["page"] for p in pages}
+    valid = {p["page"] for p in pages if p["text"]}
     overview = parsed.get("overview")
     if not isinstance(overview, str) or not overview.strip():
         raise ToolError(
@@ -227,8 +229,8 @@ def validate_summary(raw: str, pages: list[dict]) -> dict:
             "verify, so nothing is shown. Try again in a minute.", 502)
     return {
         "overview": overview.strip()[:4000],
-        "key_points": key_points[:40],
-        "sections": sections[:20],
+        "key_points": key_points[:25],
+        "sections": sections[:12],
     }
 
 
@@ -253,11 +255,35 @@ def validate_translation(raw: str, pages: list[dict]) -> dict:
             raise ToolError(
                 "The translation came back empty for a page that had text, "
                 "so nothing is shown. Try again in a minute.", 502)
-        cleaned.append({"page": expected["page"], "text": text.strip()})
+        text = text.strip()
+        if not expected["text"] and text:
+            raise ToolError(
+                "The translation invented content for a blank page, so "
+                "nothing is shown. Try again in a minute.", 502)
+        # Partial/injected output must not pass as complete: a real
+        # translation of a substantial page is never a tiny fraction
+        # of its length in any offered language.
+        if len(expected["text"]) >= 40 and len(text) < 0.25 * len(expected["text"]):
+            raise ToolError(
+                "The translation came back far shorter than the original "
+                "page, so nothing is shown rather than a partial result. "
+                "Try fewer pages.", 502)
+        if len(text) > 3 * len(expected["text"]) + 1000:
+            raise ToolError(
+                "The translation came back implausibly long, so nothing "
+                "is shown. Try again in a minute.", 502)
+        cleaned.append({"page": expected["page"], "text": text})
     # Honest numbers check: warn (never silently pass) when numbers
     # from the source are missing in the translation.
-    source_numbers = _NUMBER_RE.findall(" ".join(p["text"] for p in pages))
-    out_numbers = set(_NUMBER_RE.findall(" ".join(p["text"] for p in cleaned)))
+    def _norm(number: str) -> str:
+        digits = number.translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+        digits = digits.replace(",", "")
+        return digits[:-2] if digits.endswith(".0") else digits
+
+    source_numbers = [_norm(n) for n in
+                      _NUMBER_RE.findall(" ".join(p["text"] for p in pages))]
+    out_numbers = {_norm(n) for n in
+                   _NUMBER_RE.findall(" ".join(p["text"] for p in cleaned))}
     missing = [n for n in source_numbers if n not in out_numbers]
     warnings = []
     if missing:

@@ -320,3 +320,36 @@
 }
 .plm-extract-wrap { display: grid; gap: 0.5rem; justify-items: start; }
 .plm-extract { font-family: var(--font-mono); font-size: 0.85rem; }
+
+/* Slice 8e (issue #116): search, categories, AI, workflow, chaining. */
+.plm-search { display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+.plm-search label { font-weight: 600; }
+.plm-search input[type="search"] {
+  font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--line-soft); border-radius: 999px;
+  padding: 0.55rem 1rem; min-width: min(22rem, 100%); flex: 1 1 14rem;
+}
+.plm-tool-count { color: var(--muted); font-size: 0.9rem; }
+.plm-category { margin-bottom: 1.6rem; }
+.plm-category-title { font-size: 1.15rem; margin: 0 0 0.7rem; }
+.plm-chain { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.4rem; }
+.plm-chain-label { font-weight: 600; }
+.plm-chain-select {
+  font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--line-soft); border-radius: 10px; padding: 0.45rem 0.6rem;
+  max-width: 100%;
+}
+.plm-ai-result { display: grid; gap: 0.45rem; max-height: 26rem; overflow: auto;
+  background: var(--panel-bg); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm); padding: 0.9rem 1rem; }
+.plm-ai-result p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.plm-ai-heading { margin: 0.4rem 0 0; font-size: 1.05rem; }
+.plm-ai-points { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; }
+.plm-page-ref { font-family: var(--font-mono); font-size: 0.82rem;
+  color: var(--scope-pill-text); background: var(--scope-pill-bg);
+  border-radius: 999px; padding: 0.05rem 0.45rem; white-space: nowrap; }
+.plm-workflow-status { margin: 0; padding-left: 1.4rem; display: grid; gap: 0.3rem; color: var(--muted); }
+@media (max-width: 560px) {
+  .plm-chain-select { flex: 1 1 100%; }
+  .plm-search input[type="search"] { min-width: 0; }
+}

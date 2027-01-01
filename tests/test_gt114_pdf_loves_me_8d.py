@@ -368,15 +368,15 @@ def test_no_content_in_tool_logs(client, caplog):
 # --- UI / CSP / vendor pins ---------------------------------------------
 
 
-def test_ui_grid_36_tools_labels_and_ocr_copy(client):
+def test_ui_grid_39_tools_labels_and_ocr_copy(client):
     script = (STATIC / "pdf-loves-me.js").read_text(encoding="utf-8")
     for name in ("Word to PDF", "Excel to PDF", "PowerPoint to PDF",
                  "Office to PDF", "PDF to Word", "PDF to Excel",
                  "PDF to PowerPoint", "OCR PDF", "PDF to Word (OCR)",
                  "PDF to Excel (OCR)", "HTML to PDF"):
         assert name in script, name
-    assert script.count('id: "') == 36
-    assert script.count("server: true,") == 16
+    assert script.count('id: "') == 39
+    assert script.count("server: true,") == 18
     assert "basic fidelity" in script
     assert "OCR in your browser · extracted text uploads, not stored" in script
     assert "Heavy one-time download" in script
@@ -390,7 +390,8 @@ def test_ui_grid_36_tools_labels_and_ocr_copy(client):
         assert begin < index < end
     page = client.get("/pdf-loves-me").text
     assert "Office conversions are basic fidelity" in page
-    assert "AI summary/translate and tool workflows" in page
+    assert "The full toolbox, honestly labelled" in page
+    assert "More tools are on the way" not in page
     privacy = client.get("/privacy").text
     assert "only the extracted" in privacy
     assert "scanned file itself stays on your device" in privacy

@@ -108,7 +108,8 @@ def test_honest_labels_in_ui_copy():
     # Page copy about later slices no longer claims 8b tools.
     page = (STATIC / "pdf-loves-me.html").read_text(encoding="utf-8")
     assert "Edit, sign, protect" not in page
-    assert "AI summary/translate and tool workflows" in page
+    assert "AI summary/translate" in page
+    assert "More tools are on the way" not in page
 
 
 def test_csp_unchanged_no_new_allowances(client):

@@ -31,7 +31,7 @@ and a 5-user test with students/researchers (no real-user results
 yet) — marked pending in `docs/release/FINAL_VERIFICATION.md`,
 not claimed as done.
 
-**PDF loves me (issues #108/#110/#112/#114, slices 8a–8d):**
+**PDF loves me (issues #108/#110/#112/#114/#116, slices 8a–8e):**
 `/pdf-loves-me` adds everyday PDF tools — merge, split/extract,
 remove, organize, rotate, image to PDF, PDF to JPG, page numbers,
 watermark, crop, edit, sign, redact, fill forms, compare, extract
@@ -46,8 +46,17 @@ structure kept, exact layout not) run on the server with pikepdf +
 Pillow + python-docx/openpyxl/python-pptx/ReportLab, are labelled
 as uploading in the UI, and process files in memory only — never
 stored or logged. PDF to Word/Excel (OCR) run OCR in the browser
-and upload only the extracted text. The AI slice (8e) is planned
-and not claimed until it lands.
+and upload only the extracted text. Slice 8e adds the AI
+Summarizer (page-referenced structured summary, refs validated)
+and Translate PDF (12 languages, page-by-page) — the PDF stays in
+the browser, only extracted/pasted text goes to GroundTruth and
+Gemini, not stored or logged, capped at 60 pages/60,000 characters
+on the shared free quota — plus workflow chaining ("Use in
+another tool" on any PDF result, and a 2–4 step Workflow builder
+with per-step status and stop-on-error), tool search/categories,
+and a final parity audit in `docs/PDF_LOVES_ME_PARITY.md` with
+honest gaps (no certified PDF/A, no exact Office layout, no
+cryptographic signature or signature requests).
 
 The project is governed strictly by the following baseline documents:
 - `PRODUCT.md`: The definition of the product, user requirements, and scope.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import threading
 import os
@@ -20,6 +21,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -27,7 +29,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from groundtruth.api import pdf_office, pdf_tools_server
+from groundtruth.api import pdf_ai, pdf_office, pdf_tools_server
 from groundtruth.api.auth import (
     ANONYMOUS,
     PUBLIC_WORKSPACE_ID,
@@ -35,6 +37,8 @@ from groundtruth.api.auth import (
     AuthUnavailable,
     Principal,
     auth_misconfigured,
+    check_ai_global_rate,
+    check_ai_tool_rate,
     check_pdf_tool_rate,
     check_query_rate,
     check_write_rate,
@@ -183,6 +187,14 @@ class _UploadSizeLimitMiddleware:
                     "Too many tool runs in a short time. Wait a minute and try again.",
                 )
                 return
+            # AI routes carry extracted text only (<=60k chars), so
+            # they get a far tighter body cap than file tools and
+            # cannot make the server buffer 26 MB per request.
+            body_cap = (
+                512 * 1024
+                if str(scope.get("path", "")).startswith("/api/v1/pdf-tools/ai-")
+                else MAX_UPLOAD_BYTES + 1024 * 1024
+            )
             body = bytearray()
             while True:
                 message = await receive()
@@ -191,9 +203,12 @@ class _UploadSizeLimitMiddleware:
                 if message["type"] != "http.request":
                     continue
                 body.extend(message.get("body", b""))
-                if len(body) > MAX_UPLOAD_BYTES + 1024 * 1024:
+                if len(body) > body_cap:
                     await self._reject(
-                        send, 413, "This file is larger than the 25 MB server-tool limit."
+                        send, 413,
+                        "This request is larger than the AI text limit."
+                        if body_cap < MAX_UPLOAD_BYTES
+                        else "This file is larger than the 25 MB server-tool limit.",
                     )
                     return
                 if not message.get("more_body"):
@@ -245,6 +260,22 @@ class _UploadSizeLimitMiddleware:
 
 
 app.add_middleware(_UploadSizeLimitMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(request: Request, exc: RequestValidationError):
+    """Pydantic/FastAPI validation errors normally echo the submitted
+    input — on pdf-tools routes that input can be document text, so
+    it is never reflected back (issue #116 review). Other routes
+    keep the default error shape (without this handler's wording)."""
+    if request.url.path.startswith("/api/v1/pdf-tools/"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "That tool request could not be understood. "
+                               "Check the file or text and try again."},
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 
 # Content-Security-Policy (issue #102). The page is same-origin
@@ -1180,6 +1211,93 @@ async def pdf_tool_ocr_to_excel(request: Request, payload: OcrTextRequest):
     return await _run_ocr_text_tool(
         "ocr-to-excel", request, payload, pdf_office.pdf_to_xlsx,
         ".xlsx", _XLSX_MEDIA)
+
+
+# --- PDF loves me AI tools (issue #116) ---------------------------
+# The browser extracts page-tagged text; only that text is sent to
+# GroundTruth and on to Gemini (free tier). It is not stored and
+# never logged — observability carries counts only. The middleware
+# above already origin-checks, rate-limits, and body-caps every
+# /api/v1/pdf-tools/ POST; AI runs get a tighter quota budget too.
+
+class AiPageText(BaseModel):
+    page: int = Field(ge=1, le=100_000)
+    text: str = Field(max_length=pdf_ai.MAX_PAGE_CHARS)
+
+
+class AiSummarizeRequest(BaseModel):
+    pages: list[AiPageText] = Field(min_length=1, max_length=pdf_ai.MAX_PAGES)
+    length: str = Field(default="medium", max_length=20)
+    language: str = Field(default="en", max_length=10)
+
+
+class AiTranslateRequest(BaseModel):
+    pages: list[AiPageText] = Field(min_length=1, max_length=pdf_ai.MAX_PAGES)
+    language: str = Field(default="hi", max_length=10)
+
+
+# AI runs get their own single slot: a slow Gemini call must not
+# block the CPU PDF tools behind the shared semaphore.
+_AI_TOOL_SEMAPHORE = threading.BoundedSemaphore(1)
+
+
+async def _run_ai_tool(tool: str, request: Request, operation):
+    started = time.perf_counter()
+    if not _AI_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "An AI run is already in progress. Wait a few seconds and try again.",
+            429), started)
+    headers = request.headers
+    key = pdf_tools_server.caller_rate_key(
+        headers.get("x-forwarded-for"), request.client.host if request.client else None)
+    if not check_ai_tool_rate(key) or not check_ai_global_rate():
+        _AI_TOOL_SEMAPHORE.release()
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "Too many AI runs in a short time — the free AI quota is "
+            "shared. Wait a minute and try again.", 429), started)
+    try:
+        result = await run_in_threadpool(operation)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error(tool, exc, started)
+    except Exception:
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "GroundTruth could not finish this AI run. Nothing was "
+            "stored; try again in a minute.", 500), started)
+    finally:
+        _AI_TOOL_SEMAPHORE.release()
+    logger.info("pdf_tool_observability %s", json.dumps({
+        "event": "pdf_tool", "tool": tool, "status_code": 200,
+        "pages": result.get("pages_used", 0),
+        "input_chars": result.get("chars_used", 0),
+        "total_ms": round((time.perf_counter() - started) * 1000, 1),
+    }, sort_keys=True))
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/v1/pdf-tools/ai-summarize")
+async def pdf_tool_ai_summarize(
+    request: Request,
+    payload: AiSummarizeRequest,
+    generation_provider: Annotated[
+        GenerationProvider | None, Depends(get_generation_provider)],
+):
+    return await _run_ai_tool("ai-summarize", request, lambda: pdf_ai.summarize(
+        generation_provider,
+        [p.model_dump() for p in payload.pages],
+        payload.length, payload.language))
+
+
+@app.post("/api/v1/pdf-tools/ai-translate")
+async def pdf_tool_ai_translate(
+    request: Request,
+    payload: AiTranslateRequest,
+    generation_provider: Annotated[
+        GenerationProvider | None, Depends(get_generation_provider)],
+):
+    return await _run_ai_tool("ai-translate", request, lambda: pdf_ai.translate(
+        generation_provider,
+        [p.model_dump() for p in payload.pages],
+        payload.language))
 
 
 @app.get("/health")

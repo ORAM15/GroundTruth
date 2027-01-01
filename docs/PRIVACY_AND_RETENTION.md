@@ -40,7 +40,12 @@ needs server libraries. OCR PDF (issue #114) runs in the browser
 (vendored Tesseract.js; engine/language data download from this
 site on first use, scanned file never uploads). PDF to
 Word/Excel (OCR) upload only the browser-extracted text, in
-memory, not stored.
+memory, not stored. AI Summarizer/Translate (issue #116) likewise
+keep the PDF in the browser and send only extracted/pasted text to
+GroundTruth and Google Gemini, in memory, not stored or logged
+(60-page/60,000-character cap, tighter rate limit); the UI warns
+against personal/sensitive documents. Workflow browser steps never
+upload; its server steps follow the labelled-upload contract.
 They are labelled as uploading in the UI. The file and any password
 exist only in memory for one request: never stored in the database
 or on disk, never logged (tool observability is tool/status/byte/

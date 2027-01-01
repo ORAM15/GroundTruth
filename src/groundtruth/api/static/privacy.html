@@ -118,7 +118,15 @@
     is processed in memory for that one request and not stored — not
     in the database, not on disk, and not in logs. PDF to Word/Excel
     (OCR) is a hybrid: OCR runs in your browser and only the extracted
-    text uploads, in memory, not stored; the scanned PDF never does. Tool logs record only the tool name,
+    text uploads, in memory, not stored; the scanned PDF never does. The
+    AI Summarizer and Translate tools also keep the PDF file in your
+    browser: only the text extracted from it (or text you paste) is sent
+    to GroundTruth and on to Google Gemini to produce the result, in
+    memory, not stored or logged by GroundTruth (Google's own terms
+    apply to Gemini processing) — which is why those tools warn against
+    personal or sensitive documents. The Workflow tool's browser steps
+    never upload; its compress/repair/PDF/A-style/unlock/protect steps
+    upload like the labelled server tools above. Tool logs record only the tool name,
     status, byte/page counts, and timing: never filenames, passwords,
     URLs, or document contents. Web to PDF fetches the public address
     you paste from the server; no cookies or login details are sent

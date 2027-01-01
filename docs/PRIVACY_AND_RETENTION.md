@@ -18,16 +18,22 @@
   UI shows no login. Once a provider is configured, anonymous access
   becomes read-only demo and uploads require sign-in.
 
-## PDF loves me tools (issue #108)
+## PDF loves me tools (issues #108, #110)
 
 The `/pdf-loves-me` tools (merge, split/extract, remove, organize,
-rotate, image to PDF, PDF to JPG, page numbers, watermark, crop) run
-entirely in the visitor's browser with vendored open-source libraries
-(pdf-lib, PDF.js). Files picked there are never uploaded to this
-server, never stored, and never sent to a third party; closing the
-tab discards them. This is deliberately different from Q&A uploads
-above. In-browser guards: 50 MB per file, 100 MB total, 2,000 pages;
-password-protected PDFs cannot be opened by these tools yet.
+rotate, image to PDF, PDF to JPG, page numbers, watermark, crop,
+edit, sign, redact, fill forms, compare, extract text/Markdown,
+metadata, scan, copy pages) run entirely in the visitor's browser
+with vendored open-source libraries (pdf-lib, PDF.js). Files picked
+there are never uploaded to this server, never stored, and never
+sent to a third party; closing the tab discards them. This is
+deliberately different from Q&A uploads above. In-browser guards:
+50 MB per file, 100 MB total, 2,000 pages; password-protected PDFs
+cannot be opened by these tools yet. Scan camera access is requested
+only on the visitor's tap; video stays on-device and only captured
+photos are used in-tab. Signatures (drawn/typed/uploaded) likewise
+never leave the tab, and are visual e-signature images, not
+cryptographic digital signatures.
 
 ## Sign-in configuration (live since 2026-12-29)
 

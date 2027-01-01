@@ -192,6 +192,10 @@ _CONTENT_SECURITY_POLICY = (
     "img-src 'self' data:; "
     "connect-src 'self' https://accounts.google.com/gsi/; "
     "frame-src https://accounts.google.com/gsi/; "
+    # PDF loves me (#108): PDF.js renders pages in a same-origin
+    # module worker vendored under /static/vendor/. No blob: or
+    # other worker origins needed (verified in browser E2E).
+    "worker-src 'self'; "
     "font-src 'self'; "
     "object-src 'none'; "
     "base-uri 'self'; "
@@ -528,6 +532,15 @@ def privacy() -> FileResponse:
     Static plain-language page consistent with
     docs/PRIVACY_AND_RETENTION.md; no data, no auth, same CSP."""
     return FileResponse(STATIC_DIR / "privacy.html", media_type="text/html")
+
+
+@app.get("/pdf-loves-me")
+def pdf_loves_me() -> FileResponse:
+    """PDF loves me tools (issue #108): merge/split/organize/rotate/
+    image-to-PDF/PDF-to-JPG/page-numbers/watermark/crop, all running
+    in the browser with vendored pdf-lib/PDF.js. Files picked there
+    never reach this server; the route only serves the static page."""
+    return FileResponse(STATIC_DIR / "pdf-loves-me.html", media_type="text/html")
 
 
 @app.get("/health")

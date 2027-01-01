@@ -18,6 +18,17 @@
   UI shows no login. Once a provider is configured, anonymous access
   becomes read-only demo and uploads require sign-in.
 
+## PDF loves me tools (issue #108)
+
+The `/pdf-loves-me` tools (merge, split/extract, remove, organize,
+rotate, image to PDF, PDF to JPG, page numbers, watermark, crop) run
+entirely in the visitor's browser with vendored open-source libraries
+(pdf-lib, PDF.js). Files picked there are never uploaded to this
+server, never stored, and never sent to a third party; closing the
+tab discards them. This is deliberately different from Q&A uploads
+above. In-browser guards: 50 MB per file, 100 MB total, 2,000 pages;
+password-protected PDFs cannot be opened by these tools yet.
+
 ## Sign-in configuration (live since 2026-12-29)
 
 Sign-in is standard OIDC bearer-token verification against the

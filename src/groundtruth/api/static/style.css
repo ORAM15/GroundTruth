@@ -242,6 +242,13 @@ h1 { margin: 0; font-size: 1.7rem; line-height: 1.1; }
     background-color 140ms var(--ease), color 140ms var(--ease);
 }
 
+/* Header navigation link styled as a toggle pill (#108). */
+.header-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
 .theme-toggle:hover:not(:disabled) {
   background: var(--panel-bg-raised);
   transform: translateY(-1px);

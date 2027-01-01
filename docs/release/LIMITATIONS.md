@@ -132,8 +132,6 @@ manipulated into a shape the gates do not check.
   size; JPEG 2000/JBIG2 images may not render (optional WASM
   decoders not vendored). Organize shows the first 200 pages for
   reordering; all pages are still saved in order.
-- AI summary/translate/workflow tools are a later slice (8e) and
-  are not claimed until they land with live proof.
 
 ## PDF loves me edit & sign tools (issue #110, slice 8b)
 
@@ -225,6 +223,38 @@ manipulated into a shape the gates do not check.
 - HTML to PDF never runs scripts and never fetches anything:
   styles, images, and linked resources are ignored; the result is
   a clean text layout.
+
+## PDF loves me AI & workflow tools (issue #116, slice 8e)
+
+- AI Summarizer and Translate PDF keep the PDF file in the browser
+  and send only the extracted (or pasted) text to GroundTruth and
+  Google Gemini, in memory, not stored or logged. The UI warns
+  against personal/sensitive documents. Caps: 60 pages / 60,000
+  characters per run, truncation stated; tighter per-caller rate
+  limit because free Gemini quota is shared and binding. Quota or
+  service failures are plain-words errors, never fabricated output.
+- Summaries are structured (overview, key points, sections) with a
+  page reference on every point, validated in code against the
+  supplied pages before display; a summary without verifiable refs
+  is withheld. Document text is treated as untrusted data in the
+  prompt (injection discipline), but AI can still misread or omit —
+  summaries are not citations and must be checked against the
+  original. Scanned PDFs need OCR first.
+- Translation is machine translation into 12 languages,
+  page-by-page, with numbers/names asked to stay exact and a
+  warning when source numbers are missing from the output. A
+  translated PDF is offered for Latin/Devanagari scripts; other
+  scripts get .txt/.md only, stated in the result.
+- Workflow chains 2–4 steps (merge/rotate/page numbers/watermark
+  in the browser; compress/repair/PDF/A-style/unlock/protect on the
+  server in memory) with per-step status and honest stop-on-error.
+  "Use in another tool" carries any PDF result into a chosen next
+  tool without re-upload. Protect should be the last step: later
+  browser steps cannot open a protected PDF.
+- Final parity audit: `docs/PDF_LOVES_ME_PARITY.md`. Honest gaps:
+  no certified PDF/A, no exact Office layout, no cryptographic
+  digital signature, no signature requests to other people, no
+  password cracking, OCR only English/Hindi.
 
 ## Ceilings (free tier, by design)
 

@@ -1,4 +1,4 @@
-/* PDF loves me tools (issues #108/#110/#112/#114). Organize/edit/
+/* PDF loves me tools (issues #108/#110/#112/#114/#116). Organize/edit/
  * sign/OCR tools run in this tab with vendored pdf-lib / PDF.js /
  * Tesseract.js and never upload the file. Secure/optimize and
  * Office/HTML conversion tools (server: true) upload to
@@ -140,8 +140,38 @@
       runLabel: "OCR, then convert" },
     { id: "html-to-pdf", icon: "HTML→PDF", name: "HTML to PDF", kind: "html", multiple: false, min: 0, server: true,
       blurb: "Paste HTML or upload an .html file for a clean text-layout PDF. Scripts never run and nothing is fetched from the web.",
-      runLabel: "Convert to PDF" }
+      runLabel: "Convert to PDF" },
+    { id: "ai-summarizer", icon: "AI SUM", name: "AI Summarizer", kind: "ai", multiple: false, min: 0, server: true,
+      badge: "Extracted text uploads to GroundTruth + Gemini · not stored",
+      blurb: "Summarise a PDF or pasted text with page references on every point. The file stays here; only extracted text uploads.",
+      runLabel: "Summarise" },
+    { id: "translate", icon: "TRANSLATE", name: "Translate PDF", kind: "ai", multiple: false, min: 0, server: true,
+      badge: "Extracted text uploads to GroundTruth + Gemini · not stored",
+      blurb: "Machine-translate a PDF or pasted text page by page into Hindi, English, Spanish, and more. The file stays here; only extracted text uploads.",
+      runLabel: "Translate" },
+    { id: "workflow", icon: "WORKFLOW", name: "Workflow", kind: "workflow", multiple: true, min: 1,
+      badge: "Chain tools · server steps labelled in the panel",
+      blurb: "Queue 2-4 steps — like Merge, then Compress, then Protect — and run them one after another on the same file.",
+      runLabel: "Run workflow" }
   ];
+
+  /* Category grouping for the grid (issue #116). */
+  var CATEGORIES = [
+    ["Organize PDF", ["merge", "split", "remove", "organize", "rotate", "copy-pages"]],
+    ["Convert PDF", ["image-to-pdf", "pdf-to-jpg", "word-to-pdf", "excel-to-pdf",
+      "powerpoint-to-pdf", "office-to-pdf", "pdf-to-word", "pdf-to-excel",
+      "pdf-to-powerpoint", "html-to-pdf", "web-to-pdf", "extract-text",
+      "ocr-pdf", "pdf-to-word-ocr", "pdf-to-excel-ocr"]],
+    ["Edit PDF", ["edit", "sign", "redact", "forms", "watermark",
+      "page-numbers", "crop", "metadata", "scan", "compare"]],
+    ["Secure & optimize", ["protect", "unlock", "compress", "repair", "pdfa-style"]],
+    ["AI & workflow", ["ai-summarizer", "translate", "workflow"]]
+  ];
+  var toolById = {};
+  TOOLS.forEach(function (tool) { toolById[tool.id] = tool; });
+  CATEGORIES.forEach(function (cat) {
+    cat[1].forEach(function (id) { if (toolById[id]) toolById[id].category = cat[0]; });
+  });
 
   var state = {
     tool: null,
@@ -158,7 +188,8 @@
     sigPlacement: null,       // sign: {page,x,y} normalised top-left
     sigImage: null,           // sign: {bytes,type,width,height}
     cameraStream: null,       // scan: MediaStream while camera is on
-    preparedKey: ""           // forms/metadata: file identity prepared
+    preparedKey: "",          // forms/metadata: file identity prepared
+    lastResultPdf: null       // issue #116: {blob, filename} for chaining
   };
 
   var grid = document.getElementById("tool-grid");
@@ -211,11 +242,15 @@
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  /* ---------- tool grid ---------- */
-  TOOLS.forEach(function (tool) {
+  /* ---------- tool grid (categories + search, issue #116) ---------- */
+  var searchInput = document.getElementById("plm-tool-search");
+  var searchCount = document.getElementById("plm-tool-count");
+
+  function toolCard(tool) {
     var card = el("button", "plm-card");
     card.type = "button";
-    card.setAttribute("aria-pressed", "false");
+    card.setAttribute("aria-pressed",
+      state.tool && state.tool.id === tool.id ? "true" : "false");
     card.dataset.tool = tool.id;
     card.appendChild(el("span", "plm-card-icon", tool.icon));
     card.appendChild(el("span", "plm-card-name", tool.name));
@@ -224,8 +259,42 @@
       tool.badge || (tool.server ? "Uploads to GroundTruth · in memory, not stored"
                   : "Runs in your browser · no upload")));
     card.addEventListener("click", function () { selectTool(tool, true); });
-    grid.appendChild(card);
-  });
+    return card;
+  }
+
+  function renderGrid() {
+    var query = searchInput ? searchInput.value.trim().toLowerCase() : "";
+    grid.replaceChildren();
+    var shown = 0;
+    CATEGORIES.forEach(function (cat) {
+      var tools = cat[1].map(function (id) { return toolById[id]; }).filter(Boolean)
+        .filter(function (tool) {
+          if (!query) return true;
+          return (tool.name + " " + tool.blurb + " " + cat[0]).toLowerCase()
+            .indexOf(query) >= 0;
+        });
+      if (!tools.length) return;
+      shown += tools.length;
+      var section = el("section", "plm-category");
+      section.setAttribute("aria-label", cat[0]);
+      section.appendChild(el("h3", "plm-category-title", cat[0]));
+      var inner = el("div", "plm-grid");
+      tools.forEach(function (tool) { inner.appendChild(toolCard(tool)); });
+      section.appendChild(inner);
+      grid.appendChild(section);
+    });
+    if (!shown) {
+      grid.appendChild(el("p", "plm-page-note",
+        "No tool matches that search. Try a word like merge, sign, or translate."));
+    }
+    if (searchCount) {
+      searchCount.textContent = query
+        ? shown + " of " + TOOLS.length + " tools match."
+        : TOOLS.length + " tools.";
+    }
+  }
+  if (searchInput) searchInput.addEventListener("input", renderGrid);
+  renderGrid();
 
   document.getElementById("tool-close").addEventListener("click", function () {
     if (state.running || state.intaking) return;
@@ -253,7 +322,11 @@
       c.setAttribute("aria-pressed", c.dataset.tool === tool.id ? "true" : "false");
     });
     title.textContent = tool.name;
-    blurb.textContent = tool.blurb + (tool.badge
+    blurb.textContent = tool.blurb + (tool.kind === "ai"
+      ? " Privacy, exactly: the PDF file stays in your browser; the text extracted from it (or text you paste) is sent to GroundTruth and on to Google Gemini to make the result. It is not stored or logged. Do not use this on personal or sensitive documents — try a synthetic or non-sensitive file first."
+      : tool.id === "workflow"
+      ? " Steps that run in your browser keep the file here; compress/protect/unlock/repair/PDF-A-style steps upload it to GroundTruth in memory, not stored."
+      : tool.badge
       ? " The scanned file stays in your browser; only the text OCR extracts uploads, in memory, not stored."
       : tool.server
       ? " This tool uploads your file to GroundTruth, where it is processed in memory and not stored."
@@ -278,7 +351,9 @@
       pptx: "Drop a PowerPoint .pptx file here, or choose one",
       office: "Drop a Word, Excel, or PowerPoint file here, or choose one",
       html: "Drop an .html file here, or choose one — or paste HTML below",
-      ocr: "Drop a scanned PDF or image here, or choose one"
+      ocr: "Drop a scanned PDF or image here, or choose one",
+      ai: "Drop a PDF here, or choose one — or paste text below",
+      workflow: "Drop PDFs here, or choose PDFs (several if step 1 is Merge)"
     };
     dropText.textContent = dropByKind[tool.kind]
       || (tool.multiple ? "Drop PDFs here, or choose PDFs" : "Drop a PDF here, or choose a PDF");
@@ -513,7 +588,84 @@
       add(note("Scripts never run, styles/images are not included, and nothing is fetched " +
         "from the web — links and image addresses in the HTML are ignored."));
     }
-    if (tool.server) {
+    if (tool.kind === "ai") {
+      var aiArea = el("textarea", "plm-extract");
+      aiArea.id = "opt-ai-text";
+      aiArea.rows = 6;
+      aiArea.placeholder = "…or paste text here instead of picking a PDF";
+      aiArea.setAttribute("aria-label", "Paste text instead of a PDF");
+      aiArea.addEventListener("input", updateRunState);
+      add(field("Paste text (optional, instead of a PDF)", aiArea));
+      if (tool.id === "ai-summarizer") {
+        add(field("Summary length", selectInput("opt-ai-length", [
+          ["short", "Short"], ["medium", "Medium"], ["detailed", "Detailed"]], "medium")));
+        add(field("Summary language", selectInput("opt-ai-language", [
+          ["en", "English"], ["hi", "Hindi (हिन्दी)"], ["es", "Spanish"],
+          ["fr", "French"], ["de", "German"]], "en")));
+        add(note("Every point carries the page it came from, checked before it is shown. " +
+          "The summary uses only the supplied text — but AI can still misread, so check " +
+          "important points against the original pages. At most 60 pages / 60,000 characters " +
+          "per run; anything beyond that is cut and the result says so. Scanned PDFs have " +
+          "no text layer — run OCR PDF first, then summarise the searchable copy."));
+      } else {
+        add(field("Translate into", selectInput("opt-ai-language", [
+          ["hi", "Hindi (हिन्दी)"], ["en", "English"], ["es", "Spanish"],
+          ["fr", "French"], ["de", "German"], ["ar", "Arabic"], ["ur", "Urdu"],
+          ["bn", "Bengali (বাংলা)"], ["ta", "Tamil (தமிழ்)"], ["te", "Telugu (తెలుగు)"],
+          ["mr", "Marathi (मराठी)"], ["pa", "Punjabi (ਪੰਜਾਬੀ)"]], "hi")));
+        add(note("Machine translation: fluent, but it can mistranslate names, idioms, and " +
+          "technical terms — check anything important against the original. Numbers and " +
+          "names are asked to stay exact, and the result warns if numbers go missing. " +
+          "At most 60 pages / 60,000 characters per run; anything beyond that is cut and " +
+          "the result says so."));
+      }
+      add(note("Upload notice: only the extracted or pasted text is sent to GroundTruth " +
+        "and Google Gemini, in memory, not stored or logged. The PDF file itself never " +
+        "uploads. Do not use AI tools on personal or sensitive documents."));
+    } else if (tool.id === "workflow") {
+      var preset = selectInput("opt-workflow-preset", [
+        ["custom", "Custom steps below"],
+        ["merge-compress-protect", "Merge → Compress → Protect"],
+        ["compress-protect", "Compress → Protect"],
+        ["rotate-number", "Rotate → Page numbers"],
+        ["watermark-protect", "Watermark → Protect"]], "custom");
+      add(field("Preset chain", preset));
+      var stepChoices = [
+        ["none", "— no step —"], ["merge", "Merge PDFs (step 1, several files)"],
+        ["rotate", "Rotate 90°"], ["page-numbers", "Add page numbers"],
+        ["watermark", "Add watermark"], ["compress", "Compress (uploads)"],
+        ["repair", "Repair (uploads)"], ["pdfa-style", "PDF/A-style (uploads)"],
+        ["unlock", "Unlock with password (uploads)"],
+        ["protect", "Protect with password (uploads)"]];
+      for (var stepNo = 1; stepNo <= 4; stepNo++) {
+        add(field("Step " + stepNo, selectInput("opt-step-" + stepNo, stepChoices,
+          stepNo === 1 ? "merge" : stepNo === 2 ? "compress" : "none")));
+      }
+      add(field("Password (for Protect / Unlock steps)",
+        passwordInput("opt-workflow-password", "new-password")));
+      add(field("Watermark text (for Watermark step)",
+        textInput("opt-workflow-watermark", "DRAFT", "DRAFT")));
+      preset.addEventListener("change", function () {
+        var chains = {
+          "merge-compress-protect": ["merge", "compress", "protect", "none"],
+          "compress-protect": ["compress", "protect", "none", "none"],
+          "rotate-number": ["rotate", "page-numbers", "none", "none"],
+          "watermark-protect": ["watermark", "protect", "none", "none"]
+        };
+        var chain = chains[preset.value];
+        if (!chain) return;
+        chain.forEach(function (value, i) {
+          document.getElementById("opt-step-" + (i + 1)).value = value;
+        });
+      });
+      add(note("Steps run in order on the same file, each feeding the next — no " +
+        "download/re-upload between steps. If a step fails, the workflow stops there " +
+        "and says which step failed; earlier steps are not silently kept as the result. " +
+        "Browser steps (merge/rotate/numbers/watermark) never upload; compress/repair/" +
+        "PDF/A-style/unlock/protect upload to GroundTruth in memory, not stored. " +
+        "Put Protect last: later browser steps cannot open a protected PDF."));
+    }
+    if (tool.server && tool.kind !== "ai") {
       add(note("Upload notice: this tool sends " +
         (tool.badge ? "only the text OCR extracts in your browser"
           : tool.id === "web-to-pdf" ? "the file address"
@@ -639,7 +791,7 @@
           }
           state.files = [{ file: file, name: file.name, size: file.size,
             kind: "html", bytes: bytes, pageCount: 0 }];
-        } else if (state.tool.server && state.tool.kind !== "ocr") {
+        } else if (state.tool.server && state.tool.kind !== "ocr" && state.tool.kind !== "ai") {
           // Server tools must accept encrypted/damaged PDFs, so the
           // browser does not try to parse them here. Header + size
           // checks only; the server validates properly.
@@ -799,6 +951,9 @@
     runBtn.disabled = state.running || !state.tool ||
       (state.files.length < state.tool.min &&
         !(state.tool.id === "html-to-pdf" && opt("opt-html").trim())) || blocked;
+    if (state.tool && state.tool.kind === "ai" && !state.running) {
+      runBtn.disabled = !(state.files.length || opt("opt-ai-text").trim());
+    }
     if (state.tool && state.files.length && state.files.length < state.tool.min) {
       setStatus("Add at least " + state.tool.min + " files for this tool.");
     } else if (!state.running) {
@@ -812,7 +967,9 @@
         hint = "Click on the page where the signature should go.";
       }
       setStatus(hint || (state.files.length || (state.tool && state.tool.kind === "web")
-        ? (state.tool.server
+        ? (state.tool.kind === "ai"
+            ? "Ready — extracted text will upload to GroundTruth + Gemini (not stored)."
+            : state.tool.server
             ? "Ready — this tool uploads to GroundTruth (in memory, not stored)."
             : "Ready — runs in your browser.")
         : ""));
@@ -820,6 +977,7 @@
   }
 
   function clearResult() {
+    state.lastResultPdf = null;
     if (state.resultUrl) { URL.revokeObjectURL(state.resultUrl); state.resultUrl = null; }
     state.resultUrls.forEach(function (u) { URL.revokeObjectURL(u); });
     state.resultUrls = [];
@@ -848,6 +1006,44 @@
       row.appendChild(a);
     });
     resultBox.appendChild(row);
+    /* Workflow chaining (issue #116): any PDF result can feed the
+     * next tool directly, without download/re-upload. */
+    var pdfDownload = downloads.filter(function (d) {
+      return d.blob && d.blob.type === "application/pdf";
+    })[0];
+    if (pdfDownload) {
+      state.lastResultPdf = { blob: pdfDownload.blob, filename: pdfDownload.filename };
+      var chain = el("div", "plm-chain");
+      chain.appendChild(el("span", "plm-chain-label", "Use in another tool:"));
+      var target = el("select", "plm-chain-select");
+      target.id = "plm-chain-target";
+      target.setAttribute("aria-label", "Choose the next tool for this result");
+      TOOLS.filter(function (tool) {
+        return ["pdf", "ocr", "ai", "workflow"].indexOf(tool.kind) >= 0;
+      }).forEach(function (tool) {
+        var o = el("option", null, tool.name);
+        o.value = tool.id;
+        target.appendChild(o);
+      });
+      chain.appendChild(target);
+      var go = el("button", "plm-mini", "Open with this file");
+      go.type = "button";
+      go.id = "plm-chain-go";
+      go.addEventListener("click", async function () {
+        var held = state.lastResultPdf;
+        var next = toolById[target.value];
+        if (!held || !next || state.running || state.intaking) return;
+        var file = new File([held.blob], held.filename,
+          { type: "application/pdf" });
+        selectTool(next, true);
+        await addFiles([file]);
+        setStatus("Result carried into " + next.name +
+          " — no re-upload needed." +
+          (next.min > 1 ? " Add at least one more file to run it." : ""));
+      });
+      chain.appendChild(go);
+      resultBox.appendChild(chain);
+    }
     resultBox.hidden = false;
   }
 
@@ -1789,6 +1985,42 @@
     if (!response.ok) throw plainError("Font download failed.");
     return response.arrayBuffer();
   }
+  /* AI tools (issue #116): only extracted/pasted text uploads. */
+  async function postAiTool(toolId, payload) {
+    var response = await fetch("/api/v1/pdf-tools/" + toolId, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    var data = null;
+    try { data = await response.json(); } catch (e) { data = null; }
+    if (!response.ok) {
+      throw plainError((data && data.detail) ||
+        "GroundTruth could not finish this AI run. Nothing was stored; try again in a minute.");
+    }
+    return data;
+  }
+
+  /* Workflow server step (issue #116): one PDF blob in, one out. */
+  async function postPdfToolBlob(toolId, blob, filename, fields) {
+    var form = new FormData();
+    form.append("file", blob, filename);
+    Object.keys(fields || {}).forEach(function (key) {
+      form.append(key, fields[key]);
+    });
+    var response = await fetch("/api/v1/pdf-tools/" + toolId,
+      { method: "POST", body: form });
+    if (!response.ok) {
+      var detail = "";
+      try {
+        var payload = await response.json();
+        detail = payload && payload.detail ? String(payload.detail) : "";
+      } catch (e) { detail = ""; }
+      throw plainError(detail ||
+        "GroundTruth could not finish the " + toolId + " step. Nothing was stored.");
+    }
+    return response.blob();
+  }
   /* SERVER-TOOLS-END */
 
 
@@ -1997,6 +2229,376 @@
       });
     });
     return { doc: out, placed: placed, skipped: skipped };
+  }
+
+  /* ---------- AI tools + workflow (issue #116) ---------- */
+  var AI_MAX_PAGES = 60;
+  var AI_MAX_CHARS = 60000;
+
+  /* Page-tagged text for the AI tools: from the picked PDF (text
+   * extracted here) or pasted text as page 1. Caps applied here and
+   * stated in the result; the server enforces the same caps. */
+  async function aiPages() {
+    var pasted = opt("opt-ai-text").trim();
+    if (!state.files.length && pasted) {
+      return { pages: [{ page: 1, text: pasted.slice(0, AI_MAX_CHARS) }],
+        truncated: pasted.length > AI_MAX_CHARS, totalPages: 1, source: "pasted text" };
+    }
+    var entry = state.files[0];
+    if (!entry) throw plainError("Pick a PDF or paste text first.");
+    setStatus("Extracting text in your browser…");
+    var extracted = await extractPages(entry, function (p, t) {
+      setProgress(p / t * 0.5);
+    });
+    var pages = [];
+    var chars = 0;
+    var truncated = extracted.length > AI_MAX_PAGES;
+    for (var i = 0; i < Math.min(extracted.length, AI_MAX_PAGES); i++) {
+      var text = extracted[i].lines.map(function (l) { return l.text; }).join("\n");
+      if (chars + text.length > AI_MAX_CHARS) {
+        text = text.slice(0, Math.max(0, AI_MAX_CHARS - chars));
+        truncated = true;
+      }
+      chars += text.length;
+      pages.push({ page: i + 1, text: text });
+      if (chars >= AI_MAX_CHARS) { truncated = truncated || i + 1 < extracted.length; break; }
+    }
+    if (!pages.some(function (pg) { return pg.text.trim(); })) {
+      throw plainError("This PDF has no text layer to read — it is probably scanned " +
+        "images. Run the OCR PDF tool first, then use the searchable copy here.");
+    }
+    return { pages: pages, truncated: truncated,
+      totalPages: extracted.length, source: entry.name };
+  }
+
+  function pageRefs(pages) {
+    return "(p. " + pages.join(", ") + ")";
+  }
+
+  function summaryMarkdown(result, source, truncatedNote) {
+    var lines = ["# Summary", "", result.overview, "", "## Key points", ""];
+    result.key_points.forEach(function (point) {
+      lines.push("- " + point.text + " " + pageRefs(point.pages));
+    });
+    result.sections.forEach(function (section) {
+      lines.push("", "## " + section.heading, "");
+      section.points.forEach(function (point) {
+        lines.push("- " + point.text + " " + pageRefs(point.pages));
+      });
+    });
+    lines.push("", "---", "AI summary of " + source +
+      " by GroundTruth. Page references were checked against the supplied pages; " +
+      "check important points against the original." +
+      (truncatedNote ? " " + truncatedNote : ""));
+    return lines.join("\n") + "\n";
+  }
+
+  async function runSummarizer() {
+    var input = await aiPages();
+    setStatus("Summarising — extracted text sent to GroundTruth + Gemini, not stored…");
+    setProgress(0.6);
+    var result = await postAiTool("ai-summarize", {
+      pages: input.pages,
+      length: opt("opt-ai-length") || "medium",
+      language: opt("opt-ai-language") || "en"
+    });
+    setProgress(1);
+    var truncatedNote = input.truncated
+      ? "Only the first " + result.pages_used + " page(s) / " + AI_MAX_CHARS +
+        " characters were summarised (AI cap) — the rest was cut. Split the PDF to summarise the remainder."
+      : "";
+    var wrap = el("div", "plm-ai-result");
+    wrap.appendChild(el("h3", "plm-ai-heading", "Overview"));
+    wrap.appendChild(el("p", null, result.overview));
+    if (result.key_points.length) {
+      wrap.appendChild(el("h3", "plm-ai-heading", "Key points"));
+      var list = el("ul", "plm-ai-points");
+      result.key_points.forEach(function (point) {
+        var li = el("li", null, point.text + " ");
+        li.appendChild(el("span", "plm-page-ref", pageRefs(point.pages)));
+        list.appendChild(li);
+      });
+      wrap.appendChild(list);
+    }
+    result.sections.forEach(function (section) {
+      wrap.appendChild(el("h3", "plm-ai-heading", section.heading));
+      var slist = el("ul", "plm-ai-points");
+      section.points.forEach(function (point) {
+        var li = el("li", null, point.text + " ");
+        li.appendChild(el("span", "plm-page-ref", pageRefs(point.pages)));
+        slist.appendChild(li);
+      });
+      wrap.appendChild(slist);
+    });
+    var markdown = summaryMarkdown(result, input.source, truncatedNote);
+    var base = state.files.length ? outputName("-summary", "") : "summary";
+    showDownloads([
+      { blob: new Blob([markdown], { type: "text/markdown" }),
+        filename: base + ".md", label: "Download summary (.md)" },
+      { blob: new Blob([markdown.replace(/^#+ /gm, "")], { type: "text/plain" }),
+        filename: base + ".txt", label: "Download summary (.txt)" }
+    ], "Summary of " + result.pages_used + " page(s), every point page-referenced " +
+      "and checked. AI can still misread — verify important points. " + truncatedNote,
+      wrap);
+  }
+
+  /* Simple translated PDF when the script can be embedded: Latin via
+   * Helvetica, Devanagari via the vendored Noto font. Other scripts
+   * get .txt/.md only, stated honestly. */
+  async function translatedPdf(pages, language) {
+    var doc = await PDFLib.PDFDocument.create();
+    var font = null;
+    var deva = pages.some(function (pg) { return /[\u0900-\u097F]/.test(pg.text); });
+    try {
+      if (deva) {
+        await loadScriptOnce("/static/vendor/fontkit.umd.min.js");
+        doc.registerFontkit(window.fontkit);
+        font = await doc.embedFont(await fetchVendoredFont(), { subset: true });
+      } else {
+        font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+      }
+      pages.forEach(function (pg) {
+        font.encodeText(pg.text.replace(/\s+/g, " ").slice(0, 500));
+      });
+    } catch (e) {
+      return null;
+    }
+    var size = 11;
+    var margin = 54;
+    var maxWidth = 595 - margin * 2;
+    pages.forEach(function (pg) {
+      var page = doc.addPage([595, 842]);
+      var y = 842 - margin;
+      var heading = "Page " + pg.page;
+      try {
+        page.drawText(heading, { x: margin, y: y, size: 13, font: font });
+      } catch (e) { /* heading is Latin; font covers it or page still made */ }
+      y -= 24;
+      pg.text.split(/\n+/).forEach(function (paragraph) {
+        var words = paragraph.split(/\s+/).filter(Boolean);
+        var line = "";
+        var lines = [];
+        words.forEach(function (word) {
+          var trial = line ? line + " " + word : word;
+          var width;
+          try { width = font.widthOfTextAtSize(trial, size); }
+          catch (e) { width = trial.length * size * 0.5; }
+          if (width > maxWidth && line) { lines.push(line); line = word; }
+          else line = trial;
+        });
+        if (line) lines.push(line);
+        lines.forEach(function (text) {
+          if (y < margin) { page = doc.addPage([595, 842]); y = 842 - margin; }
+          try {
+            page.drawText(text, { x: margin, y: y, size: size, font: font });
+          } catch (e) { /* unencodable line skipped; txt/md carry full text */ }
+          y -= size * 1.45;
+        });
+        y -= size * 0.6;
+      });
+    });
+    return new Blob([await doc.save()], { type: "application/pdf" });
+  }
+
+  async function runTranslate() {
+    var input = await aiPages();
+    setStatus("Translating — extracted text sent to GroundTruth + Gemini, not stored…");
+    setProgress(0.6);
+    var result = await postAiTool("ai-translate", {
+      pages: input.pages,
+      language: opt("opt-ai-language") || "hi"
+    });
+    setProgress(0.85);
+    var truncatedNote = input.truncated
+      ? "Only the first " + result.pages_used + " page(s) / " + AI_MAX_CHARS +
+        " characters were translated (AI cap) — the rest was cut."
+      : "";
+    var wrap = el("div", "plm-ai-result");
+    result.pages.forEach(function (pg) {
+      wrap.appendChild(el("h3", "plm-ai-heading", "Page " + pg.page));
+      pg.text.split(/\n+/).forEach(function (paragraph) {
+        if (paragraph.trim()) wrap.appendChild(el("p", null, paragraph));
+      });
+    });
+    var text = result.pages.map(function (pg) {
+      return "--- Page " + pg.page + " ---\n" + pg.text;
+    }).join("\n\n") + "\n\nMachine translation by GroundTruth — check names, " +
+      "numbers, and important passages against the original." +
+      (truncatedNote ? " " + truncatedNote : "") + "\n";
+    var markdown = result.pages.map(function (pg) {
+      return "## Page " + pg.page + "\n\n" + pg.text;
+    }).join("\n\n") + "\n";
+    var base = state.files.length ? outputName("-translated", "") : "translated";
+    var downloads = [
+      { blob: new Blob([text], { type: "text/plain" }),
+        filename: base + ".txt", label: "Download translation (.txt)" },
+      { blob: new Blob([markdown], { type: "text/markdown" }),
+        filename: base + ".md", label: "Download translation (.md)" }
+    ];
+    var pdfBlob = await translatedPdf(result.pages, result.language);
+    if (pdfBlob) {
+      downloads.unshift({ blob: pdfBlob, filename: base + ".pdf",
+        label: "Download translated PDF" });
+    }
+    setProgress(1);
+    showDownloads(downloads,
+      "Machine translation of " + result.pages_used + " page(s). " +
+      (result.warnings || []).join(" ") +
+      (pdfBlob ? "" : " A translated PDF is not offered for this script yet — the .txt/.md carry the full text. ") +
+      truncatedNote, wrap);
+  }
+
+  /* Workflow: queue 2-4 steps, each feeding the next. Browser steps
+   * use pdf-lib here; server steps upload in memory, not stored. */
+  async function workflowStep(step, blob, filename) {
+    var bytes = new Uint8Array(await blob.arrayBuffer());
+    if (step === "rotate" || step === "page-numbers" || step === "watermark") {
+      var doc = await PDFLib.PDFDocument.load(bytes);
+      if (step === "rotate") {
+        doc.getPages().forEach(function (page) {
+          page.setRotation(PDFLib.degrees(((page.getRotation().angle || 0) + 90) % 360));
+        });
+      } else if (step === "page-numbers") {
+        var font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+        var total = doc.getPageCount();
+        doc.getPages().forEach(function (page, i) {
+          var label = Core.formatPageNumber("n-of-total", i + 1, total);
+          var box = page.getCropBox();
+          var rotation = page.getRotation().angle || 0;
+          var visual = Core.visualSize(box, rotation);
+          var anchor = Core.pageNumberAnchor("bottom-center", visual.width,
+            visual.height, font.widthOfTextAtSize(label, 11), 11, 36);
+          var point = Core.visualToPdf(anchor.x, anchor.y, box, rotation);
+          page.drawText(label, { x: point.x, y: point.y, size: 11, font: font,
+            rotate: PDFLib.degrees(rotation), color: PDFLib.rgb(0.25, 0.25, 0.25) });
+        });
+      } else {
+        var text = opt("opt-workflow-watermark").trim() || "DRAFT";
+        var wfont = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+        try { wfont.encodeText(text); } catch (e) {
+          throw plainError("Watermark text can use plain letters, numbers, and punctuation for now.");
+        }
+        var width = wfont.widthOfTextAtSize(text, 48);
+        var rad = 45 * Math.PI / 180;
+        doc.getPages().forEach(function (page) {
+          var box = page.getCropBox();
+          var rotation = page.getRotation().angle || 0;
+          var visual = Core.visualSize(box, rotation);
+          var vx = visual.width / 2 - (width / 2) * Math.cos(rad) + 24 * Math.sin(rad);
+          var vy = visual.height / 2 - (width / 2) * Math.sin(rad) - 24 * Math.cos(rad);
+          var point = Core.visualToPdf(vx, vy, box, rotation);
+          page.drawText(text, { x: point.x, y: point.y, size: 48, font: wfont,
+            opacity: 0.25, rotate: PDFLib.degrees(45 + rotation),
+            color: PDFLib.rgb(0.45, 0.45, 0.5) });
+        });
+      }
+      return new Blob([await doc.save()], { type: "application/pdf" });
+    }
+    var password = opt("opt-workflow-password");
+    if (step === "protect") {
+      if (!password) throw plainError("Type a password for the Protect step first.");
+      return postPdfToolBlob("protect", blob, filename, {
+        password: password, current_password: "",
+        allow_print: "true", allow_copy: "true" });
+    }
+    if (step === "unlock") {
+      return postPdfToolBlob("unlock", blob, filename, { password: password });
+    }
+    if (step === "compress") {
+      return postPdfToolBlob("compress", blob, filename,
+        { level: "balanced", password: password });
+    }
+    return postPdfToolBlob(step, blob, filename, { password: password });
+  }
+
+  var WORKFLOW_LABELS = {
+    "merge": "Merge PDFs", "rotate": "Rotate 90°",
+    "page-numbers": "Add page numbers", "watermark": "Add watermark",
+    "compress": "Compress", "repair": "Repair",
+    "pdfa-style": "PDF/A-style", "unlock": "Unlock", "protect": "Protect"
+  };
+
+  async function runWorkflow() {
+    var steps = [1, 2, 3, 4].map(function (n) { return opt("opt-step-" + n); })
+      .filter(function (step) { return step && step !== "none"; });
+    if (steps.length < 2) {
+      throw plainError("Choose at least 2 steps for the workflow (or pick a preset).");
+    }
+    if (steps.indexOf("merge") > 0) {
+      throw plainError("Merge can only be step 1 — it combines your picked files first.");
+    }
+    if (steps[0] === "merge" && state.files.length < 2) {
+      throw plainError("The Merge step needs at least 2 PDFs. Add more files, " +
+        "or start the workflow with a different step.");
+    }
+    if (steps[0] !== "merge" && state.files.length !== 1) {
+      throw plainError("Without a Merge step, the workflow works on exactly 1 PDF. " +
+        "Remove extra files or start with Merge.");
+    }
+    var statusList = el("ol", "plm-workflow-status");
+    var items = steps.map(function (step) {
+      var li = el("li", null, WORKFLOW_LABELS[step] + " — waiting");
+      statusList.appendChild(li);
+      return li;
+    });
+    pageEditor.replaceChildren(statusList);
+    var blob = null;
+    var filename = state.files[0].name;
+    try {
+      for (var i = 0; i < steps.length; i++) {
+        var step = steps[i];
+        items[i].textContent = WORKFLOW_LABELS[step] + " — running…";
+        setStatus("Workflow step " + (i + 1) + " of " + steps.length +
+          ": " + WORKFLOW_LABELS[step] + "…");
+        if (step === "merge") {
+          var out = await PDFLib.PDFDocument.create();
+          var totalPages = state.files.reduce(function (sum, f) {
+            return sum + f.pageCount;
+          }, 0);
+          if (totalPages > Core.MAX_PAGES) {
+            throw plainError("Together these PDFs have " + totalPages +
+              " pages — over the 2,000-page in-browser limit.");
+          }
+          for (var f = 0; f < state.files.length; f++) {
+            var pages = [];
+            for (var p = 1; p <= state.files[f].pageCount; p++) pages.push(p);
+            await copyPagesInto(out, state.files[f], pages, null);
+          }
+          blob = new Blob([await out.save()], { type: "application/pdf" });
+          filename = outputName("-workflow", ".pdf");
+        } else {
+          if (!blob) {
+            blob = new Blob([state.files[0].bytes], { type: "application/pdf" });
+          }
+          blob = await workflowStep(step, blob, filename);
+        }
+        items[i].textContent = WORKFLOW_LABELS[step] + " — done";
+        setProgress((i + 1) / steps.length);
+        await tick();
+      }
+    } catch (err) {
+      var failedAt = items.findIndex(function (li) {
+        return /running/.test(li.textContent);
+      });
+      if (failedAt >= 0) {
+        items[failedAt].textContent =
+          WORKFLOW_LABELS[steps[failedAt]] + " — failed, workflow stopped here";
+      }
+      var message = err && err.plain ? err.message
+        : "This step could not finish with this file (it may be damaged or " +
+          "password-protected — put Protect last).";
+      throw plainError("Workflow stopped at step " + (failedAt + 1) + " (" +
+        WORKFLOW_LABELS[steps[failedAt]] + "): " + message);
+    } finally {
+      var pw = document.getElementById("opt-workflow-password");
+      if (pw) pw.value = "";
+    }
+    showDownloads([{ blob: blob, filename: filename }],
+      "Workflow finished: " + steps.map(function (step) {
+        return WORKFLOW_LABELS[step];
+      }).join(" → ") + " (" + fmtSize(blob.size) + "). Server steps ran in " +
+      "memory on GroundTruth, not stored; browser steps never uploaded.",
+      statusList);
   }
 
   var RUNNERS = {
@@ -2603,7 +3205,10 @@
     "compress": function () { return runServerTool("compress"); },
     "repair": function () { return runServerTool("repair"); },
     "pdfa-style": function () { return runServerTool("pdfa-style"); },
-    "web-to-pdf": function () { return runServerTool("web-to-pdf"); }
+    "web-to-pdf": function () { return runServerTool("web-to-pdf"); },
+    "ai-summarizer": runSummarizer,
+    "translate": runTranslate,
+    "workflow": runWorkflow
   };
 
   runBtn.addEventListener("click", async function () {

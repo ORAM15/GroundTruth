@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import threading
 import os
@@ -27,7 +28,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from groundtruth.api import pdf_office, pdf_tools_server
+from groundtruth.api import pdf_ai, pdf_office, pdf_tools_server
 from groundtruth.api.auth import (
     ANONYMOUS,
     PUBLIC_WORKSPACE_ID,
@@ -35,6 +36,7 @@ from groundtruth.api.auth import (
     AuthUnavailable,
     Principal,
     auth_misconfigured,
+    check_ai_tool_rate,
     check_pdf_tool_rate,
     check_query_rate,
     check_write_rate,
@@ -1180,6 +1182,87 @@ async def pdf_tool_ocr_to_excel(request: Request, payload: OcrTextRequest):
     return await _run_ocr_text_tool(
         "ocr-to-excel", request, payload, pdf_office.pdf_to_xlsx,
         ".xlsx", _XLSX_MEDIA)
+
+
+# --- PDF loves me AI tools (issue #116) ---------------------------
+# The browser extracts page-tagged text; only that text is sent to
+# GroundTruth and on to Gemini (free tier). It is not stored and
+# never logged — observability carries counts only. The middleware
+# above already origin-checks, rate-limits, and body-caps every
+# /api/v1/pdf-tools/ POST; AI runs get a tighter quota budget too.
+
+class AiPageText(BaseModel):
+    page: int = Field(ge=1, le=100_000)
+    text: str = Field(max_length=pdf_ai.MAX_PAGE_CHARS)
+
+
+class AiSummarizeRequest(BaseModel):
+    pages: list[AiPageText] = Field(min_length=1, max_length=pdf_ai.MAX_PAGES)
+    length: str = Field(default="medium", max_length=20)
+    language: str = Field(default="en", max_length=10)
+
+
+class AiTranslateRequest(BaseModel):
+    pages: list[AiPageText] = Field(min_length=1, max_length=pdf_ai.MAX_PAGES)
+    language: str = Field(default="hi", max_length=10)
+
+
+async def _run_ai_tool(tool: str, request: Request, operation):
+    started = time.perf_counter()
+    headers = request.headers
+    key = pdf_tools_server.caller_rate_key(
+        headers.get("x-forwarded-for"), request.client.host if request.client else None)
+    if not check_ai_tool_rate(key):
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "Too many AI runs in a short time — the free AI quota is "
+            "shared. Wait a minute and try again.", 429), started)
+    if not _PDF_TOOL_SEMAPHORE.acquire(blocking=False):
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "The PDF tools are busy right now. Wait a few seconds and try again.",
+            429), started)
+    try:
+        result = await run_in_threadpool(operation)
+    except pdf_tools_server.ToolError as exc:
+        return _pdf_tool_error(tool, exc, started)
+    except Exception:
+        return _pdf_tool_error(tool, pdf_tools_server.ToolError(
+            "GroundTruth could not finish this AI run. Nothing was "
+            "stored; try again in a minute.", 500), started)
+    finally:
+        _PDF_TOOL_SEMAPHORE.release()
+    logger.info("pdf_tool_observability %s", json.dumps({
+        "event": "pdf_tool", "tool": tool, "status_code": 200,
+        "pages": result.get("pages_used", 0),
+        "input_chars": result.get("chars_used", 0),
+        "total_ms": round((time.perf_counter() - started) * 1000, 1),
+    }, sort_keys=True))
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/v1/pdf-tools/ai-summarize")
+async def pdf_tool_ai_summarize(
+    request: Request,
+    payload: AiSummarizeRequest,
+    generation_provider: Annotated[
+        GenerationProvider | None, Depends(get_generation_provider)],
+):
+    return await _run_ai_tool("ai-summarize", request, lambda: pdf_ai.summarize(
+        generation_provider,
+        [p.model_dump() for p in payload.pages],
+        payload.length, payload.language))
+
+
+@app.post("/api/v1/pdf-tools/ai-translate")
+async def pdf_tool_ai_translate(
+    request: Request,
+    payload: AiTranslateRequest,
+    generation_provider: Annotated[
+        GenerationProvider | None, Depends(get_generation_provider)],
+):
+    return await _run_ai_tool("ai-translate", request, lambda: pdf_ai.translate(
+        generation_provider,
+        [p.model_dump() for p in payload.pages],
+        payload.language))
 
 
 @app.get("/health")

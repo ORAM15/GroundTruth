@@ -347,8 +347,9 @@ def test_ui_catalogue_labels_and_honest_copy(client):
         "Web to PDF",
     ):
         assert tool in script, tool
-    # 6 secure/optimize (8c) + 10 Office/HTML/OCR-text (8d, #114).
-    assert script.count("server: true,") == 16
+    # 6 secure/optimize (8c) + 10 Office/HTML/OCR-text (8d, #114)
+        # + 2 AI text-upload tools (8e, #116).
+    assert script.count("server: true,") == 18
     assert "Uploads to GroundTruth · in memory, not stored" in script
     assert "Runs in your browser · no upload" in script
     assert "not certified PDF/A" in script

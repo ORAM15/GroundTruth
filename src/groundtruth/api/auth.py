@@ -340,6 +340,17 @@ def check_pdf_tool_rate(key: str, *, now: float | None = None) -> bool:
     return _check_rate("pdftool:" + key, limit, _rate_window(), now)
 
 
+def check_ai_tool_rate(key: str, *, now: float | None = None) -> bool:
+    """PDF loves me AI budget (issue #116): summarizer/translate spend
+    free-tier Gemini quota per run, so they get a tighter budget than
+    the CPU tools. Default 6/min, env-tunable."""
+    try:
+        limit = max(1, int(os.getenv("GT_AI_TOOL_RATE_LIMIT", "6")))
+    except ValueError:
+        limit = 6
+    return _check_rate("aitool:" + key, limit, _rate_window(), now)
+
+
 def check_query_rate(key: str, *, now: float | None = None) -> bool:
     """Query budget: embedding+generation cost per question makes an
     unlimited query endpoint a quota-exhaustion surface even though

@@ -671,11 +671,27 @@ def _pdf_tool_response(
             sort_keys=True,
         ),
     )
+    # Header safety (review P2): ASCII fallback filename plus
+    # RFC 5987 filename* for non-Latin names; notes stripped of
+    # control characters before they reach a header.
+    from urllib.parse import quote as _quote
+
+    ascii_name = download_name.encode("ascii", "ignore").decode("ascii")
+    ascii_name = "".join(
+        c if c.isalnum() or c in "-_. " else "-" for c in ascii_name
+    ).strip(" .-") or "converted"
+    if "." in download_name and "." not in ascii_name:
+        ascii_name += "." + download_name.rsplit(".", 1)[-1]
+    clean_note = "".join(
+        c for c in result.note if c >= " " and c != "\x7f")
     headers = {
-        "Content-Disposition": f'attachment; filename="{download_name}"',
+        "Content-Disposition": (
+            f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{_quote(download_name)}"
+        ),
         "Cache-Control": "no-store",
         "X-GT-Pages": str(result.pages),
-        "X-GT-Note": result.note.encode("ascii", "replace").decode("ascii")[:500],
+        "X-GT-Note": clean_note.encode("ascii", "replace").decode("ascii")[:500],
     }
     for key, value in result.extra.items():
         headers["X-GT-" + key.replace("_", "-").title()] = (
@@ -1095,8 +1111,10 @@ class OcrTextRequest(BaseModel):
     """Text the browser extracted with OCR. The scanned PDF itself
     never uploads; only these lines do, in memory, not stored."""
 
-    pages: list[list[Annotated[str, Field(max_length=2000)]]] = Field(
-        min_length=1, max_length=30)
+    pages: list[Annotated[
+        list[Annotated[str, Field(max_length=2000)]],
+        Field(max_length=500),
+    ]] = Field(min_length=1, max_length=30)
     filename: str = Field(default="document.pdf", max_length=200)
 
 

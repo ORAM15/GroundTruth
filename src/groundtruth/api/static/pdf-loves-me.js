@@ -1762,7 +1762,7 @@
     var response = await fetch("/api/v1/pdf-tools/" + endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pages: pagesText, filename: filename })
+      body: JSON.stringify({ pages: pagesText })
     });
     if (!response.ok) {
       var detail = "";
@@ -1863,36 +1863,33 @@
     var langValue = opt("opt-ocr-lang") || "eng";
     var langs = langValue.split("+");
     var pagesWanted = null;
-    var canvases = [];
+    var pdf = null;
+    var jobs = [];
     if (entry.kind === "image") {
-      var bitmap = await createImageBitmap(entry.file, { imageOrientation: "from-image" });
-      var scale = Math.min(1, 3500 / Math.max(bitmap.width, bitmap.height));
-      var canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
-      canvases.push({ canvas: canvas, pageNumber: 1,
-        pageWidth: canvas.width * 72 / 200, pageHeight: canvas.height * 72 / 200 });
+      jobs.push({ pageNumber: 1, keepCanvas: true, render: async function () {
+        var bitmap = await createImageBitmap(entry.file, { imageOrientation: "from-image" });
+        var scale = Math.min(1, 3500 / Math.max(bitmap.width, bitmap.height));
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        return { canvas: canvas, width: canvas.width * 72 / 200,
+          height: canvas.height * 72 / 200 };
+      } });
     } else {
       pagesWanted = selectedPages(entry.pageCount, false);
       if (pagesWanted.length > 30) {
         throw plainError("OCR handles at most 30 pages per run — name a range " +
           "like 1-30, then run the rest separately.");
       }
-      setStatus("Rendering pages for OCR…");
-      var pdf = await openPdfJs(entry);
-      try {
-        for (var i = 0; i < pagesWanted.length; i++) {
-          var rendered = await renderPageCanvas(pdf, pagesWanted[i], 2.8, 16000000);
-          canvases.push({ canvas: rendered.canvas, pageNumber: pagesWanted[i],
-            pageWidth: rendered.width, pageHeight: rendered.height });
-          setProgress((i + 1) / pagesWanted.length * 0.2);
-          await tick();
-        }
-      } finally {
-        await pdf.destroy();
-      }
+      pdf = await openPdfJs(entry);
+      pagesWanted.forEach(function (pageNumber) {
+        jobs.push({ pageNumber: pageNumber, keepCanvas: false,
+          render: function () {
+            return renderPageCanvas(pdf, pageNumber, 2.8, 16000000);
+          } });
+      });
     }
     setStatus("Downloading the OCR engine (first run only, about 7 MB)…");
     var worker = null;
@@ -1902,24 +1899,33 @@
         setStatus("Preparing OCR: " + status + "…");
       });
       var results = [];
-      for (var p = 0; p < canvases.length; p++) {
-        setStatus("Reading page " + canvases[p].pageNumber + " with OCR (" +
-          (p + 1) + " of " + canvases.length + ")…");
+      for (var p = 0; p < jobs.length; p++) {
+        setStatus("Reading page " + jobs[p].pageNumber + " with OCR (" +
+          (p + 1) + " of " + jobs.length + ")…");
+        // One page at a time: render, recognise, release the canvas
+        // (retaining 30 full-page canvases can crash mobile tabs).
+        var rendered = await jobs[p].render();
         var recognized = await worker.recognize(
-          canvases[p].canvas, {}, { text: true, blocks: true });
+          rendered.canvas, {}, { text: true, blocks: true });
         var data = recognized.data || {};
         var text = (data.text || "").trim();
         results.push({
-          pageNumber: canvases[p].pageNumber,
-          canvas: canvases[p].canvas,
-          pageWidth: canvases[p].pageWidth,
-          pageHeight: canvases[p].pageHeight,
+          pageNumber: jobs[p].pageNumber,
+          canvas: jobs[p].keepCanvas ? rendered.canvas : null,
+          canvasWidth: rendered.canvas.width,
+          canvasHeight: rendered.canvas.height,
+          pageWidth: rendered.width,
+          pageHeight: rendered.height,
           text: text,
           lines: text ? text.split(/\n+/).map(function (l) { return l.trim(); })
             .filter(Boolean) : [],
           words: ocrWords(data)
         });
-        setProgress(0.2 + 0.8 * (p + 1) / canvases.length);
+        if (!jobs[p].keepCanvas) {
+          rendered.canvas.width = 0;
+          rendered.canvas.height = 0;
+        }
+        setProgress((p + 1) / jobs.length);
         await tick();
       }
       return results;
@@ -1929,6 +1935,7 @@
         "too small, or in a language other than the one chosen. Nothing was uploaded.");
     } finally {
       if (worker) { try { await worker.terminate(); } catch (e) { /* done */ } }
+      if (pdf) { try { await pdf.destroy(); } catch (e) { /* done */ } }
     }
   }
   /* Searchable PDF: original pages (or the image) plus an invisible
@@ -1969,16 +1976,16 @@
       var box = page.getCropBox();
       var rotation = page.getRotation().angle || 0;
       var visual = Core.visualSize(box, rotation);
-      var scaleX = visual.width / result.canvas.width;
-      var scaleY = visual.height / result.canvas.height;
+      var scaleX = visual.width / result.canvasWidth;
+      var scaleY = visual.height / result.canvasHeight;
       result.words.forEach(function (word) {
         if (word.confidence && word.confidence < 30) return;
         var isDeva = /[\u0900-\u097F]/.test(word.text);
         var useFont = isDeva && devaFont ? devaFont : font;
         try { useFont.encodeText(word.text); } catch (e) { skipped++; return; }
         var size = Math.max(4, (word.y1 - word.y0) * scaleY * 0.9);
-        var nx = word.x0 / result.canvas.width;
-        var ny = word.y1 / result.canvas.height;
+        var nx = word.x0 / result.canvasWidth;
+        var ny = word.y1 / result.canvasHeight;
         var point = Core.normToPdf(nx, ny, box, rotation);
         try {
           page.drawText(word.text, {

@@ -35,8 +35,8 @@ from groundtruth.api.pdf_tools_server import ToolError, ToolResult, _TextExtract
 
 MAX_OFFICE_BYTES = 25 * 1024 * 1024
 MAX_ZIP_ENTRIES = 2000
-MAX_UNCOMPRESSED = 100 * 1024 * 1024
-MAX_XML_PART = 32 * 1024 * 1024
+MAX_UNCOMPRESSED = 64 * 1024 * 1024
+MAX_XML_PART = 16 * 1024 * 1024
 MAX_MEDIA_PART = 25 * 1024 * 1024
 MAX_RATIO = 200
 MAX_CHARS = 1_000_000
@@ -48,6 +48,10 @@ MAX_SHEETS = 20
 MAX_ROWS_PER_SHEET = 1000
 MAX_COLS_PER_SHEET = 30
 MAX_CELLS = 100_000
+MAX_RECTANGLE_CELLS = 120_000
+MAX_SHAPES = 5_000
+MAX_HTML_BLOCKS = 5_000
+MAX_TABLE_COLS = 20
 MAX_SLIDES = 200
 MAX_PARAGRAPHS = 20_000
 MAX_TABLE_CELLS = 20_000
@@ -152,10 +156,13 @@ class _RenderState:
     images: int = 0
     image_pixels: int = 0
     notes: list[str] = None
+    image_cache: dict = None  # per-request only; never retained
 
     def __post_init__(self):
         if self.notes is None:
             self.notes = []
+        if self.image_cache is None:
+            self.image_cache = {}
 
     def add_text(self, text: str) -> None:
         self.chars += len(text)
@@ -187,10 +194,21 @@ def _image_flowable(data: bytes, state: _RenderState, max_w: float, max_h: float
                     "This file contains an unusually large amount of image "
                     "data, so the tool refused it for safety.", 413)
             img.load()
-            if fmt not in ("JPEG", "PNG"):
+            import hashlib as _hashlib
+            cache_key = _hashlib.sha256(data).digest()
+            if cache_key in state.image_cache:
+                data = state.image_cache[cache_key]
+            elif fmt not in ("JPEG", "PNG") or max(width, height) > 1600:
+                # Downscale/re-encode large images to display size so
+                # output PDFs do not balloon (review P2).
+                rgb = img.convert("RGB")
+                rgb.thumbnail((1600, 1600))
                 buf = io.BytesIO()
-                img.convert("RGB").save(buf, "JPEG", quality=88)
+                rgb.save(buf, "JPEG", quality=85)
                 data = buf.getvalue()
+                if len(state.image_cache) > 64:
+                    state.image_cache.clear()
+                state.image_cache[cache_key] = data
     except ToolError:
         raise
     except Exception:
@@ -341,25 +359,110 @@ def preflight_office(data: bytes, expected: str | None) -> str:
                 f"This is a {_KIND_LABEL[kind]} file, not a "
                 f"{_KIND_LABEL[expected]} file. Use the "
                 f"{_KIND_LABEL[kind]} to PDF tool, or Office to PDF.", 400)
-        # XML safety scan: no DOCTYPE/ENTITY anywhere (XXE and
-        # entity-expansion defence), macroEnabled content types.
+        # Actual-byte verification (review P1): central-directory
+        # sizes are attacker-controlled, so stream every entry with
+        # a hard budget and require actual == declared before any
+        # parser re-reads the archive. Every part that looks like
+        # XML (whatever its name) is scanned for DOCTYPE/ENTITY —
+        # parsers follow content types/relationships, not filenames.
+        import xml.etree.ElementTree as ET
+
+        actual_total = 0
+        content_types: dict[str, str] = {}
         for info in infos:
-            lower = info.filename.lower()
-            if not lower.endswith((".xml", ".rels")):
-                continue
+            chunks = []
+            actual = 0
             try:
-                raw = zf.read(info.filename)
+                with zf.open(info) as stream:
+                    while True:
+                        chunk = stream.read(262144)
+                        if not chunk:
+                            break
+                        actual += len(chunk)
+                        actual_total += len(chunk)
+                        if actual > MAX_UNCOMPRESSED or actual_total > MAX_UNCOMPRESSED:
+                            raise ToolError(
+                                "This file expands to too much data to "
+                                "convert safely.", 413)
+                        chunks.append(chunk)
+            except ToolError:
+                raise
             except Exception:
-                raise ToolError("This Office file is damaged.", 422) from None
-            head = raw[:65536].lower()
-            if b"<!doctype" in head or b"<!entity" in raw.lower():
                 raise ToolError(
-                    "This file contains unsafe XML and cannot be converted.", 422)
-            if info.filename == "[Content_Types].xml" and b"macroenabled" in raw.lower():
+                    "This Office file is damaged.", 422) from None
+            if actual != info.file_size:
                 raise ToolError(
-                    "Macro-enabled Office files are not supported. Save a "
-                    "macro-free copy (.docx/.xlsx/.pptx) and convert that "
-                    "instead.", 400)
+                    "This Office file is damaged (internal sizes do not "
+                    "match), so the tool refused it.", 422)
+            raw = b"".join(chunks)
+            stripped = raw.lstrip()[:64].lower()
+            looks_xml = stripped.startswith((b"<?xml", b"<"))
+            if looks_xml:
+                if actual > MAX_XML_PART:
+                    raise ToolError(
+                        "This file contains an unusually large internal "
+                        "part, so the tool refused it for safety.", 413)
+                lowered = raw.lower()
+                if b"<!doctype" in lowered or b"<!entity" in lowered:
+                    raise ToolError(
+                        "This file contains unsafe XML and cannot be "
+                        "converted.", 422)
+            if info.filename == "[Content_Types].xml":
+                try:
+                    root = ET.fromstring(raw)
+                except Exception:
+                    raise ToolError(
+                        "This Office file is damaged.", 422) from None
+                for element in root.iter():
+                    part_name = (element.get("PartName") or "").lstrip("/")
+                    content_type = element.get("ContentType") or ""
+                    if part_name:
+                        content_types[part_name] = content_type
+                    if "macroenabled" in content_type.lower():
+                        raise ToolError(
+                            "Macro-enabled Office files are not supported. "
+                            "Save a macro-free copy (.docx/.xlsx/.pptx) "
+                            "and convert that instead.", 400)
+            if info.filename.lower().endswith(".rels"):
+                try:
+                    root = ET.fromstring(raw)
+                except Exception:
+                    raise ToolError(
+                        "This Office file is damaged.", 422) from None
+                for element in root.iter():
+                    rel_type = (element.get("Type") or "").lower()
+                    target_mode = (element.get("TargetMode") or "").lower()
+                    if any(bad in rel_type for bad in (
+                            "vbaproject", "oleobject", "altchunk",
+                            "activex", "externallink", "connections")):
+                        raise ToolError(
+                            "This file contains embedded or externally "
+                            "linked objects, which are not supported.",
+                            400)
+                    if target_mode == "external" and "hyperlink" not in rel_type:
+                        raise ToolError(
+                            "This file links to outside content, which "
+                            "cannot be converted safely.", 400)
+        # The main part's declared content type must match the kind
+        # (a renamed main part cannot smuggle another format past).
+        main_part = _MAIN_PARTS[kind]
+        main_type = content_types.get(main_part, "").lower()
+        expected_fragments = {
+            "docx": "wordprocessingml.document",
+            "xlsx": "spreadsheetml.sheet",
+            "pptx": "presentationml.presentation",
+        }
+        if main_type and expected_fragments[kind] not in main_type:
+            raise ToolError(
+                "This Office file's internal types do not match its "
+                "contents, so the tool refused it.", 422)
+        for part_name, content_type in content_types.items():
+            lowered_type = content_type.lower()
+            if any(bad in lowered_type for bad in (
+                    "vba", "activex", "oleobject", "altchunk")):
+                raise ToolError(
+                    "This file contains embedded or macro content, "
+                    "which is not supported.", 400)
     return kind
 
 
@@ -393,6 +496,8 @@ def _docx_paragraph_markup(paragraph) -> str:
         if not text:
             return ""
         rpr = run_el.find(qn("w:rPr"))
+        if rpr is not None and rpr.find(qn("w:vanish")) is not None:
+            return ""  # hidden text is not converted (review P2)
         bold = italic = underline = False
         if rpr is not None:
             bold = rpr.find(qn("w:b")) is not None
@@ -407,6 +512,11 @@ def _docx_paragraph_markup(paragraph) -> str:
             markup = f"<b>{markup}</b>"
         return markup
 
+    run_count = len(paragraph._p.findall(f".//{qn('w:r')}"))
+    if run_count > 5000:
+        raise ToolError(
+            "This document contains a paragraph with too many pieces "
+            "to convert safely. Split the file first.", 413)
     for child in paragraph._p:
         if child.tag == qn("w:r"):
             chunks.append(run_markup(child))
@@ -442,6 +552,22 @@ def docx_to_pdf(data: bytes) -> ToolResult:
 
     def add_table(table: Table) -> None:
         nonlocal table_cells
+        # gridSpan expansion happens inside python-docx row.cells;
+        # bound it from the raw XML first (review P1).
+        span_total = 0
+        for tc in table._tbl.iter(qn("w:tc")):
+            span_el = tc.find(f"./{qn('w:tcPr')}/{qn('w:gridSpan')}")
+            span = 1
+            if span_el is not None:
+                try:
+                    span = int(span_el.get(qn("w:val")) or 1)
+                except ValueError:
+                    span = 1
+            span_total += max(span, 1)
+            if span_total > MAX_TABLE_CELLS:
+                raise ToolError(
+                    "This document's tables are too large to convert "
+                    "safely. Split the file first.", 413)
         rows = []
         for row in table.rows:
             cells = []
@@ -523,7 +649,8 @@ def docx_to_pdf(data: bytes) -> ToolResult:
     pdf, pages = _build_pdf(story, title="Word document")
     note = ("Converted with basic fidelity: headings, paragraphs, lists, "
             "tables, and images are kept; exact layout, fonts, headers/"
-            "footers, and design are not.")
+            "footers, text boxes, comments, and design are not. Hidden "
+            "text is left out.")
     if state.notes:
         note += " Note: " + "; ".join(sorted(set(state.notes))) + "."
     return ToolResult(pdf, pages, note)
@@ -566,23 +693,35 @@ def xlsx_to_pdf(data: bytes) -> ToolResult:
     truncated: list[str] = []
     total_cells = 0
     try:
-        sheet_names = workbook.sheetnames[:MAX_SHEETS]
-        if len(workbook.sheetnames) > MAX_SHEETS:
+        visible = [n for n in workbook.sheetnames
+                   if workbook[n].sheet_state == "visible"]
+        if len(visible) < len(workbook.sheetnames):
+            truncated.append("hidden sheets are left out")
+        sheet_names = visible[:MAX_SHEETS]
+        if len(visible) > MAX_SHEETS:
             truncated.append(f"only the first {MAX_SHEETS} sheets are included")
+        rectangle_cells = 0
         for sheet_index, name in enumerate(sheet_names):
             sheet = workbook[name]
-            max_row = min(sheet.max_row or 0, MAX_ROWS_PER_SHEET)
-            max_col = min(sheet.max_column or 0, MAX_COLS_PER_SHEET)
-            if (sheet.max_row or 0) > MAX_ROWS_PER_SHEET:
-                truncated.append(
-                    f"sheet “{name}” stops at row {MAX_ROWS_PER_SHEET}")
-            if (sheet.max_column or 0) > MAX_COLS_PER_SHEET:
-                truncated.append(
-                    f"sheet “{name}” stops at column {MAX_COLS_PER_SHEET}")
+            # Stream actual rows with explicit bounds: the sheet
+            # <dimension> element can lie (review P2), so max_row /
+            # max_column are never trusted.
             rows: list[list[str]] = []
-            widths: list[int] = [4] * max(max_col, 1)
-            for row in sheet.iter_rows(min_row=1, max_row=max_row,
-                                       max_col=max_col, values_only=True):
+            widths: list[int] = [4] * MAX_COLS_PER_SHEET
+            saw_extra_row = False
+            saw_extra_col = False
+            for row in sheet.iter_rows(
+                    min_row=1, max_row=MAX_ROWS_PER_SHEET + 1,
+                    max_col=MAX_COLS_PER_SHEET + 1, values_only=True):
+                texts_all = [_cell_text(v) for v in row]
+                if len(rows) >= MAX_ROWS_PER_SHEET:
+                    if any(texts_all):
+                        saw_extra_row = True
+                    break
+                if len(texts_all) > MAX_COLS_PER_SHEET and any(
+                        texts_all[MAX_COLS_PER_SHEET:]):
+                    saw_extra_col = True
+                row = tuple(row[:MAX_COLS_PER_SHEET])
                 texts = [_cell_text(v) for v in row]
                 total_cells += sum(1 for t in texts if t)
                 if total_cells > MAX_CELLS:
@@ -593,8 +732,27 @@ def xlsx_to_pdf(data: bytes) -> ToolResult:
                     state.add_text(text)
                     widths[i] = max(widths[i], min(len(text), 40))
                 rows.append(texts)
+            if saw_extra_row:
+                truncated.append(
+                    f"sheet stops at row {MAX_ROWS_PER_SHEET}")
+            if saw_extra_col:
+                truncated.append(
+                    f"sheet stops at column {MAX_COLS_PER_SHEET}")
             while rows and not any(rows[-1]):
                 rows.pop()
+            # Trim trailing empty columns so sparse sheets do not
+            # explode into empty Paragraphs (review P1).
+            last_col = 0
+            for texts in rows:
+                for i, text in enumerate(texts):
+                    if text:
+                        last_col = max(last_col, i + 1)
+            rows = [texts[:last_col] for texts in rows]
+            rectangle_cells += len(rows) * max(last_col, 1)
+            if rectangle_cells > MAX_RECTANGLE_CELLS:
+                raise ToolError(
+                    "This spreadsheet is too large to convert safely. "
+                    "Split it into smaller files.", 413)
             if sheet_index:
                 story.append(PageBreak())
             story.append(RLParagraph(_rich_text(str(name)), styles["h2"]))
@@ -663,8 +821,18 @@ def pptx_to_pdf(data: bytes) -> ToolResult:
     state = _RenderState()
     story = []
     usable_w = 842 - 96
+    shape_total = 0
+    hidden_slides = 0
     for index, slide in enumerate(slides, start=1):
-        if index > 1:
+        if slide.element.get("show") == "0":
+            hidden_slides += 1
+            continue
+        shape_total += len(slide.shapes)
+        if shape_total > MAX_SHAPES:
+            raise ToolError(
+                "This presentation has too many shapes to convert "
+                "safely. Split it into smaller files.", 413)
+        if story:
             story.append(PageBreak())
         title_text = ""
         try:
@@ -688,6 +856,10 @@ def pptx_to_pdf(data: bytes) -> ToolResult:
             if shape == slide.shapes.title or shape == title_shape:
                 continue
             if getattr(shape, "has_table", False) and shape.has_table:
+                if len(shape.table.rows) * len(shape.table.columns) > MAX_TABLE_CELLS:
+                    raise ToolError(
+                        "A table in this presentation is too large to "
+                        "convert safely.", 413)
                 rows = []
                 for row in shape.table.rows:
                     cells = []
@@ -741,7 +913,9 @@ def pptx_to_pdf(data: bytes) -> ToolResult:
     pdf, pages = _build_pdf(story, title="PowerPoint presentation", landscape=True)
     note = ("Converted with basic fidelity: one page per slide with its "
             "title, text, tables, and images; slide design, animations, "
-            "speaker notes, and exact positions are not kept.")
+            "speaker notes, grouped shapes, and exact positions are not "
+            "kept. Hidden slides are left out"
+            + (f" ({hidden_slides} skipped)." if hidden_slides else "."))
     if state.notes:
         note += " Note: " + "; ".join(sorted(set(state.notes))) + "."
     return ToolResult(pdf, pages, note)
@@ -787,10 +961,17 @@ def _pdf_pages_text(data: bytes, password: str = "") -> list[list[tuple[str, flo
         total_chars = 0
         for page in reader.pages:
             collected: list[tuple[float, float, float, str]] = []  # y, x, size, text
+            fragment_chars = [0]
 
             def visitor(text, cm, tm, _font, font_size,
-                        _collected=collected):
+                        _collected=collected, _chars=fragment_chars):
                 if text and text.strip():
+                    _chars[0] += len(text)
+                    if len(_collected) > 200_000 or _chars[0] > MAX_CHARS:
+                        raise ToolError(
+                            "This PDF contains more text than the "
+                            "converter handles at once. Split it into "
+                            "smaller PDFs first.", 413)
                     # User-space position is text matrix x CTM.
                     x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
                     y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
@@ -799,19 +980,25 @@ def _pdf_pages_text(data: bytes, password: str = "") -> list[list[tuple[str, flo
 
             try:
                 page.extract_text(visitor_text=visitor)
+            except ToolError:
+                raise
             except Exception:
                 collected = []
             if collected:
+                # Bucketed row grouping (review P1: no quadratic
+                # scan over every existing row per fragment).
                 rows: dict[float, list[tuple[float, float, str]]] = {}
                 for y, x, size, text in collected:
+                    bucket = round(y / 4.0) * 4.0
                     key = None
-                    for existing in rows:
-                        if abs(existing - y) <= max(2.0, size * 0.4):
-                            key = existing
+                    for candidate in (bucket - 4.0, bucket, bucket + 4.0):
+                        if candidate in rows and abs(candidate - y) <= max(
+                                2.0, size * 0.4):
+                            key = candidate
                             break
                     if key is None:
-                        key = y
-                        rows[key] = []
+                        key = bucket
+                        rows.setdefault(key, [])
                     rows[key].append((x, size, text))
                 lines = []
                 for y in sorted(rows, reverse=True):
@@ -894,6 +1081,7 @@ def pdf_to_docx(data: bytes, password: str = "",
 
     document = Document()
     median = _median_size(pages)
+    table_cells_total = 0
     for page_index, lines in enumerate(pages):
         if page_index:
             document.add_page_break()
@@ -901,13 +1089,23 @@ def pdf_to_docx(data: bytes, password: str = "",
         while i < len(lines):
             text, size = lines[i]
             cols = _split_columns(text)
-            if len(cols) >= 2:
+            if 2 <= len(cols) <= MAX_TABLE_COLS:
                 table_rows = [cols]
                 j = i + 1
-                while j < len(lines) and len(_split_columns(lines[j][0])) == len(cols):
-                    table_rows.append(_split_columns(lines[j][0]))
+                while j < len(lines):
+                    next_cols = _split_columns(lines[j][0])
+                    if len(next_cols) != len(cols):
+                        break
+                    table_rows.append(next_cols)
                     j += 1
+                    if len(table_rows) * len(cols) > MAX_TABLE_CELLS:
+                        break
                 if len(table_rows) >= 2:
+                    table_cells_total += len(table_rows) * len(cols)
+                    if table_cells_total > MAX_TABLE_CELLS:
+                        raise ToolError(
+                            "This document's tables are too large to "
+                            "convert safely. Split the PDF first.", 413)
                     table = document.add_table(rows=len(table_rows), cols=len(cols))
                     table.style = "Table Grid"
                     for r, row in enumerate(table_rows):
@@ -980,6 +1178,7 @@ def pdf_to_xlsx(data: bytes, password: str = "",
     workbook = Workbook()
     workbook.remove(workbook.active)
     table_pages = 0
+    truncated = False
     for index, lines in enumerate(pages, start=1):
         sheet = workbook.create_sheet(f"Page {index}"[:31])
         rows = [_split_columns(text) or [text] for text, _ in lines]
@@ -987,6 +1186,9 @@ def pdf_to_xlsx(data: bytes, password: str = "",
         if len(multi) >= 2:
             table_pages += 1
         widths: dict[int, int] = {}
+        if len(rows) > MAX_ROWS_PER_SHEET or any(
+                len(r) > MAX_COLS_PER_SHEET for r in rows):
+            truncated = True
         for r, row in enumerate(rows[:MAX_ROWS_PER_SHEET], start=1):
             for c, value in enumerate(row[:MAX_COLS_PER_SHEET], start=1):
                 cell = sheet.cell(row=r, column=c, value=_safe_cell_value(value))
@@ -1009,7 +1211,9 @@ def pdf_to_xlsx(data: bytes, password: str = "",
         f"Converted from {source} with basic fidelity: one sheet per "
         f"page, table-like rows split into columns on {table_pages} "
         "page(s); other pages keep one line per row. Numbers stay text, "
-        "and exact layout is not kept.")
+        "and exact layout is not kept."
+        + (" Rows/columns past the converter caps were trimmed."
+           if truncated else ""))
 
 
 def pdf_to_pptx(data: bytes, password: str = "") -> ToolResult:
@@ -1098,7 +1302,12 @@ def html_to_pdf(html: str) -> ToolResult:
     if extractor.title.strip():
         story.append(RLParagraph(_rich_text(extractor.title.strip()[:200]),
                                  styles["h1"]))
+    if len(extractor.blocks) > MAX_HTML_BLOCKS:
+        raise ToolError(
+            "That HTML has too many separate blocks to convert safely. "
+            "Convert a smaller part at a time.", 413)
     size_style = {20: "h1", 16: "h2", 13: "h3"}
+    long_block = any(len(text) >= 4000 for _size, text in extractor.blocks)
     for size, text in extractor.blocks:
         state.add_text(text)
         story.append(RLParagraph(_rich_text(text),
@@ -1108,4 +1317,5 @@ def html_to_pdf(html: str) -> ToolResult:
         pdf, pages,
         "Converted with basic fidelity: headings, paragraphs, and lists "
         "become a clean text-layout PDF. Scripts never run, styles and "
-        "images are not included, and nothing was fetched from the web.")
+        "images are not included, and nothing was fetched from the web."
+        + (" Very long paragraphs were trimmed." if long_block else ""))

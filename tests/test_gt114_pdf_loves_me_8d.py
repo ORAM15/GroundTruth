@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 import zipfile
 from pathlib import Path
 
@@ -325,7 +326,7 @@ def test_endpoints_convert_and_label(client):
         files={"file": ("scan.pdf", text_pdf(), "application/pdf")},
         data={"password": ""})
     assert resp.status_code == 200, resp.text
-    assert resp.headers["content-disposition"].endswith('.docx"')
+    assert ".docx" in resp.headers["content-disposition"]
     doc = Document(io.BytesIO(resp.content))
     assert any("amber-7421" in p.text for p in doc.paragraphs)
 
@@ -439,3 +440,86 @@ def test_vendored_tesseract_hashes_and_licences():
     readme = (vendor / "README.md").read_text(encoding="utf-8")
     assert "Tesseract.js 7.0.0" in readme
     assert "wasm-unsafe-eval" in readme
+
+
+# --- Reviewer P1/P2 regressions -------------------------------------------
+
+def test_dimension_lie_still_converts_all_rows():
+    def lie(name, data):
+        if name == "xl/worksheets/sheet1.xml":
+            return re.sub(rb'<dimension ref="[^"]*"/>', b'<dimension ref="A1"/>', data)
+        return data
+    result = office.xlsx_to_pdf(_rezip(make_xlsx(), lie))
+    text = pdf_text(result.data)
+    assert "scarlet-5520" in text and "cobalt-9917" in text
+
+
+def test_hidden_sheet_left_out():
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.active.append(["Visible", "amber-7421"])
+    hidden = wb.create_sheet("Secret")
+    hidden.append(["hidden-code-9999"])
+    hidden.sheet_state = "hidden"
+    buf = io.BytesIO(); wb.save(buf)
+    result = office.xlsx_to_pdf(buf.getvalue())
+    assert "amber-7421" in pdf_text(result.data)
+    assert "hidden-code-9999" not in pdf_text(result.data)
+    assert "hidden sheets are left out" in result.note
+
+
+def test_macro_content_type_entity_encoded_refused():
+    def encode(name, data):
+        if name == "[Content_Types].xml":
+            return data.replace(b"wordprocessingml.document",
+                                b"wordprocessingml.macro&#69;nabledDocument")
+        return data
+    with pytest.raises(ToolError):
+        office.docx_to_pdf(_rezip(make_docx(), encode))
+
+
+def test_doctype_after_long_padding_refused():
+    def pad(name, data):
+        if name == "word/document.xml":
+            return data.replace(b"?>", b"?><!--" + b"x" * 70000 +
+                                b'--><!DOCTYPE w [<!ENTITY x "y">]>', 1)
+        return data
+    with pytest.raises(ToolError):
+        office.docx_to_pdf(_rezip(make_docx(), pad))
+
+
+def test_spoofed_zip_size_refused():
+    # Patch the central directory to declare a tiny uncompressed size
+    # while the deflate stream expands far beyond it.
+    data = bytearray(make_docx())
+    idx = data.rfind(b"PK\x01\x02")
+    assert idx > 0
+    # Walk central directory entries; shrink every declared size.
+    pos = data.find(b"PK\x01\x02")
+    while pos != -1:
+        data[pos + 24:pos + 28] = (10).to_bytes(4, "little")
+        name_len = int.from_bytes(data[pos + 28:pos + 30], "little")
+        extra_len = int.from_bytes(data[pos + 30:pos + 32], "little")
+        comment_len = int.from_bytes(data[pos + 32:pos + 34], "little")
+        pos = data.find(b"PK\x01\x02", pos + 46 + name_len + extra_len + comment_len)
+    with pytest.raises(ToolError):
+        office.docx_to_pdf(bytes(data))
+
+
+def test_unicode_download_name_header_safe(client):
+    resp = client.post(
+        "/api/v1/pdf-tools/word-to-pdf",
+        files={"file": ("नमस्ते.docx", make_docx(),
+                        "application/octet-stream")},
+        headers={"Origin": "http://testserver"})
+    assert resp.status_code == 200
+    assert "filename*=UTF-8''" in resp.headers["content-disposition"]
+    assert ".pdf" in resp.headers["content-disposition"]
+
+
+def test_ocr_inner_list_capped(client):
+    resp = client.post(
+        "/api/v1/pdf-tools/ocr-to-word",
+        json={"pages": [["line"] * 501]},
+        headers={"Origin": "http://testserver"})
+    assert resp.status_code == 422

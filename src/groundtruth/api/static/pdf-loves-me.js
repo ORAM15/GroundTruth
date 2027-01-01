@@ -1820,18 +1820,11 @@
     }
     return tesseractPromise;
   }
-  function wasmSimdSupported() {
-    try {
-      return WebAssembly.validate(new Uint8Array([
-        0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0,
-        10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
-    } catch (e) { return false; }
-  }
   async function createOcrWorker(langs, onProgress) {
     var Tesseract = await loadTesseract();
-    var core = wasmSimdSupported()
-      ? "/static/vendor/tesseract/tesseract-core-simd-lstm.wasm.js"
-      : "/static/vendor/tesseract/tesseract-core-lstm.wasm.js";
+    // Directory: the loader picks plain/SIMD/relaxed-SIMD LSTM
+    // core for this device (all three vendored, issue #114).
+    var core = "/static/vendor/tesseract";
     return Tesseract.createWorker(langs, 1, {
       workerPath: "/static/vendor/tesseract/worker.min.js",
       corePath: core,

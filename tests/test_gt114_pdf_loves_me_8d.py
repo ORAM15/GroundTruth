@@ -379,7 +379,7 @@ def test_ui_grid_36_tools_labels_and_ocr_copy(client):
     assert "basic fidelity" in script
     assert "OCR in your browser · extracted text uploads, not stored" in script
     assert "Heavy one-time download" in script
-    assert "tesseract-core-simd-lstm.wasm.js" in script
+    assert 'corePath: core' in script
     assert 'cacheMethod: "none"' in script
     assert "workerBlobURL: false" in script
     # Every fetch stays inside the SERVER-TOOLS fence.
@@ -418,9 +418,11 @@ def test_vendored_tesseract_hashes_and_licences():
         "tesseract/worker.min.js":
             "576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d",
         "tesseract/tesseract-core-simd-lstm.wasm.js":
-            "9d7c43fb206dc9f48475228b46bf35f888fa9e6259da2e67d5a75c77049f2dc7",
+            "c58b46a4c796c0b8afccf77591d5b875b6896b45d402bbce8caa6f5362447b38",
         "tesseract/tesseract-core-lstm.wasm.js":
-            "775a35df6f2ae100e02609443e6bd5cafcd07983dd6175454ca4a432a7730687",
+            "eef5f8b2f8e20e150680b20adaec4a60babafee3adbe8a94583c81fee46e8680",
+        "tesseract/tesseract-core-relaxedsimd-lstm.wasm.js":
+            "861a536cf9ef8e63cb644d57bab39c388f37f7d6b6f60024b741c5f6b39a59b3",
         "fontkit.umd.min.js":
             "d8df561b9fba98e24f2e5130e40948809281bbbc55a20c412359f1a0a5eb35a6",
         "tesseract-lang/eng.traineddata.gz":

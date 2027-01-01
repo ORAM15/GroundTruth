@@ -55,7 +55,34 @@
       runLabel: "Add watermark" },
     { id: "crop", icon: "CROP", name: "Crop PDF", kind: "pdf", multiple: false, min: 1,
       blurb: "Trim margins from each side of all pages, or only some.",
-      runLabel: "Crop pages" }
+      runLabel: "Crop pages" },
+    { id: "edit", icon: "EDIT", name: "Edit PDF", kind: "pdf", multiple: false, min: 1, stage: true,
+      blurb: "Add text, an image, shapes, highlights, or freehand drawing on top of pages. Existing text is not rewritten.",
+      runLabel: "Save edited PDF" },
+    { id: "sign", icon: "SIGN", name: "Sign PDF", kind: "pdf", multiple: false, min: 1, stage: true,
+      blurb: "Draw, type, or upload a signature and place it on the page. This is a visual e-signature image, not a cryptographic digital signature.",
+      runLabel: "Save signed PDF" },
+    { id: "redact", icon: "REDACT", name: "Redact PDF", kind: "pdf", multiple: false, min: 1, stage: true,
+      blurb: "Black out sensitive areas for real: marked pages are flattened to images so covered text cannot be extracted.",
+      runLabel: "Save redacted PDF" },
+    { id: "forms", icon: "FORM", name: "Fill PDF forms", kind: "pdf", multiple: false, min: 1,
+      blurb: "Detect fillable form fields, type your answers, and save — optionally flattened so answers cannot be changed.",
+      runLabel: "Save filled form" },
+    { id: "compare", icon: "DIFF", name: "Compare PDF", kind: "pdf", multiple: true, min: 2, max: 2,
+      blurb: "See which lines of text were added or removed between two PDFs, page by page.",
+      runLabel: "Compare PDFs" },
+    { id: "extract-text", icon: "TEXT", name: "PDF to text / Markdown", kind: "pdf", multiple: false, min: 1,
+      blurb: "Pull the text layer out of a PDF as plain text or basic Markdown. Scanned pages with no text layer come out empty — OCR is a later slice.",
+      runLabel: "Extract text" },
+    { id: "metadata", icon: "META", name: "PDF metadata", kind: "pdf", multiple: false, min: 1,
+      blurb: "View and edit the document title, author, subject, and keywords stored inside the PDF.",
+      runLabel: "Save metadata" },
+    { id: "scan", icon: "SCAN", name: "Scan to PDF", kind: "image", multiple: true, min: 1,
+      blurb: "Photograph pages with your device camera, or add images, and combine them into one PDF. Camera video never leaves your device.",
+      runLabel: "Create PDF" },
+    { id: "copy-pages", icon: "COPY", name: "Copy PDF pages", kind: "pdf", multiple: false, min: 1,
+      blurb: "Duplicate the pages you name, right after the original or at the end of the document.",
+      runLabel: "Copy pages" }
   ];
 
   var state = {
@@ -63,8 +90,17 @@
     files: [],        // {file, name, size, kind, bytes, pageCount, width, height}
     pageOrder: [],    // organize: 1-based page numbers in display order
     resultUrl: null,
+    resultUrls: [],
     running: false,
-    intaking: false
+    intaking: false,
+    // Slice 8b (issue #110):
+    stagePage: 1,             // page shown in the edit/sign/redact stage
+    annotations: [],          // edit: {page,type,...} normalised coords
+    marks: {},                // redact: {page: [{x,y,w,h}]}
+    sigPlacement: null,       // sign: {page,x,y} normalised top-left
+    sigImage: null,           // sign: {bytes,type,width,height}
+    cameraStream: null,       // scan: MediaStream while camera is on
+    preparedKey: ""           // forms/metadata: file identity prepared
   };
 
   var grid = document.getElementById("tool-grid");
@@ -132,6 +168,7 @@
 
   document.getElementById("tool-close").addEventListener("click", function () {
     if (state.running || state.intaking) return;
+    stopCamera();
     panel.hidden = true;
     grid.querySelectorAll(".plm-card").forEach(function (c) { c.setAttribute("aria-pressed", "false"); });
     state.tool = null;
@@ -141,9 +178,16 @@
 
   function selectTool(tool, scroll) {
     if (state.running || state.intaking) return;
+    stopCamera();
     state.tool = tool;
     state.files = [];
     state.pageOrder = [];
+    state.stagePage = 1;
+    state.annotations = [];
+    state.marks = {};
+    state.sigPlacement = null;
+    state.sigImage = null;
+    state.preparedKey = "";
     grid.querySelectorAll(".plm-card").forEach(function (c) {
       c.setAttribute("aria-pressed", c.dataset.tool === tool.id ? "true" : "false");
     });
@@ -157,6 +201,7 @@
       : (tool.multiple ? "Drop PDFs here, or choose PDFs" : "Drop a PDF here, or choose a PDF");
     buildOptions(tool);
     renderFiles();
+    prepareTool();
     showError("");
     setStatus("");
     setProgress(null);
@@ -253,7 +298,72 @@
       add(field("Trim top (mm)", numberInput("opt-top", 10, 0, 200, 1)));
       add(field("Trim bottom (mm)", numberInput("opt-bottom", 10, 0, 200, 1)));
       add(field("Pages (blank = all, or like 1,3-5)", textInput("opt-pages", "All pages")));
+    } else if (tool.id === "edit") {
+      add(field("Add", selectInput("opt-anno-type", [
+        ["text", "Text"], ["rect", "Rectangle"], ["highlight", "Highlight"],
+        ["draw", "Freehand drawing"], ["image", "Image"]], "text")));
+      add(field("Text to add", textInput("opt-anno-text", "Type here", "")));
+      var color = el("input"); color.type = "color"; color.id = "opt-anno-color"; color.value = "#d9483b";
+      add(field("Colour", color));
+      add(field("Text / line size", numberInput("opt-anno-size", 16, 6, 72, 1)));
+      var imgFile = el("input"); imgFile.type = "file"; imgFile.id = "opt-anno-image";
+      imgFile.accept = "image/jpeg,image/png,.jpg,.jpeg,.png";
+      add(field("Image to place (for Image mode)", imgFile));
+      add(field("Image width (% of page)", numberInput("opt-anno-imgw", 30, 5, 100, 1)));
+      add(checkInput("opt-anno-all", "Put each new item on every page", false));
+      add(note("Pick a file, then click or drag on the page below. Items are flattened into the PDF when you save. " +
+        "Covering words with an item does not remove them — use Redact PDF for that."));
+    } else if (tool.id === "sign") {
+      add(field("Signature from", selectInput("opt-sig-mode", [
+        ["draw", "Draw it"], ["type", "Type it"], ["upload", "Upload an image"]], "draw")));
+      add(field("Type your name (for Type mode)", textInput("opt-sig-name", "Your name", "")));
+      var sigFile = el("input"); sigFile.type = "file"; sigFile.id = "opt-sig-file";
+      sigFile.accept = "image/jpeg,image/png,.jpg,.jpeg,.png";
+      add(field("Signature image (for Upload mode)", sigFile));
+      add(field("Signature width (% of page)", numberInput("opt-sig-width", 32, 8, 90, 1)));
+      add(field("Name / date line under signature (optional)", textInput("opt-sig-caption", "Name — 2027-01-01", "")));
+      add(checkInput("opt-sig-all", "Sign every page (same spot)", false));
+      add(note("Draw in the box below, then click on the page to place the signature. " +
+        "This stamps a picture of your signature — a visual e-signature, not a cryptographic digital signature, " +
+        "so it does not prove who signed or detect later changes."));
+    } else if (tool.id === "redact") {
+      add(note("Drag boxes over anything sensitive, on any pages. When you save, every page " +
+        "with a box is flattened into a picture with solid black boxes, so the covered words are " +
+        "gone — not just hidden. Trade-off: flattened pages lose selectable/searchable text and links. " +
+        "Pages without boxes keep their text. Check the result before sharing it."));
+    } else if (tool.id === "forms") {
+      add(checkInput("opt-flatten", "Flatten after filling (answers become fixed page content)", false));
+      add(note("Fields found in your PDF appear below after you pick the file."));
+    } else if (tool.id === "compare") {
+      add(note("Add exactly two PDFs: the older one first, the newer one second. " +
+        "Only the text layer is compared — scanned/image pages have no text to compare, " +
+        "and layout or picture changes are not detected."));
+    } else if (tool.id === "extract-text") {
+      add(note("Headings in the Markdown are a basic size-based guess; tables and columns " +
+        "are not reconstructed. Scanned pages need OCR (a later slice)."));
+    } else if (tool.id === "metadata") {
+      add(note("Current values appear below after you pick the file. Page count and creation date are view-only; " +
+        "saving updates the modification date and removes embedded XMP metadata so old values do not linger."));
+    } else if (tool.id === "scan") {
+      add(field("Page size", selectInput("opt-size",
+        [["a4", "A4"], ["letter", "Letter"], ["a5", "A5"], ["fit", "Fit each photo"]], "a4")));
+      add(field("Margin (mm)", numberInput("opt-margin", 10, 0, 50, 1)));
+      add(note("Use the camera button below, or drop photos/images like the Image to PDF tool. " +
+        "Camera video stays on your device; only the photos you capture are used, in this tab."));
+    } else if (tool.id === "copy-pages") {
+      add(field("Pages to copy (like 1,3-5)", textInput("opt-pages", "1")));
+      add(field("Where the copies go", selectInput("opt-copy-mode", [
+        ["after", "Right after each original"], ["end", "At the end of the document"]], "after")));
     }
+    if (tool.id === "forms" || tool.id === "metadata" || tool.id === "sign" || tool.id === "scan") {
+      var dyn = el("div", "plm-dynamic");
+      dyn.id = "plm-dynamic";
+      add(dyn);
+    }
+  }
+
+  function note(text) {
+    return el("p", "plm-note-text", text);
   }
 
   /* ---------- file intake ---------- */
@@ -280,6 +390,13 @@
     showError("");
     var incoming = Array.prototype.slice.call(fileArray);
     if (!state.tool.multiple) incoming = incoming.slice(0, 1);
+    if (state.tool.max) {
+      incoming = incoming.slice(0, Math.max(0, state.tool.max - state.files.length));
+      if (!incoming.length) {
+        showError("This tool uses exactly " + state.tool.max + " files. Remove one first.");
+        return;
+      }
+    }
     var sizes = state.files.map(function (f) { return f.size; })
       .concat(incoming.map(function (f) { return f.size; }));
     var guard = Core.sizeGuardError(sizes);
@@ -345,7 +462,16 @@
       state.pageOrder = [];
       for (var p = 1; p <= state.files[0].pageCount; p++) state.pageOrder.push(p);
     }
+    if (state.tool.stage || state.tool.id === "forms" || state.tool.id === "metadata") {
+      state.stagePage = 1;
+      state.annotations = [];
+      state.marks = {};
+      state.sigPlacement = null;
+      state.preparedKey = "";
+    }
+    clearResult();
     renderFiles();
+    prepareTool();
   }
 
   input.addEventListener("change", function () {
@@ -386,23 +512,26 @@
           : entry.width + "×" + entry.height + " · " + fmtSize(entry.size)));
       var actions = el("span", "plm-file-actions");
       if (state.tool && state.tool.multiple) {
-        actions.appendChild(miniButton("↑", "Move " + entry.name + " up", index === 0, function () {
+        actions.appendChild(miniButton("↑", "Move " + entry.name + " up", index === 0 || state.running, function () {
           state.files = Core.moveItem(state.files, index, index - 1); renderFiles();
         }));
         actions.appendChild(miniButton("↓", "Move " + entry.name + " down",
-          index === state.files.length - 1, function () {
+          index === state.files.length - 1 || state.running, function () {
             state.files = Core.moveItem(state.files, index, index + 1); renderFiles();
           }));
       }
-      actions.appendChild(miniButton("Remove", "Remove " + entry.name, false, function () {
+      actions.appendChild(miniButton("Remove", "Remove " + entry.name, state.running, function () {
         state.files.splice(index, 1);
         if (state.tool.id === "organize") state.pageOrder = [];
+        clearResult();
         renderFiles();
+        prepareTool();
       }));
       li.appendChild(actions);
       fileList.appendChild(li);
     });
     renderPageEditor();
+    renderStage();
     updateRunState();
   }
 
@@ -438,30 +567,824 @@
   }
 
   function updateRunState() {
-    runBtn.disabled = state.running || !state.tool || state.files.length < state.tool.min ||
-      (state.tool.id === "organize" && state.pageOrder.length === 0);
+    var blocked = false;
+    if (state.tool) {
+      if (state.tool.id === "organize" && state.pageOrder.length === 0) blocked = true;
+      if (state.tool.id === "edit" && state.annotations.length === 0) blocked = true;
+      if (state.tool.id === "redact" && Core.redactedPages(state.marks).length === 0) blocked = true;
+      if (state.tool.id === "sign" && !state.sigPlacement) blocked = true;
+    }
+    runBtn.disabled = state.running || !state.tool || state.files.length < state.tool.min || blocked;
     if (state.tool && state.files.length && state.files.length < state.tool.min) {
       setStatus("Add at least " + state.tool.min + " files for this tool.");
     } else if (!state.running) {
-      setStatus(state.files.length ? "Ready — runs in your browser." : "");
+      var hint = "";
+      if (state.files.length && state.tool.id === "edit" && !state.annotations.length) {
+        hint = "Click or drag on the page to add something first.";
+      } else if (state.files.length && state.tool.id === "redact" &&
+          Core.redactedPages(state.marks).length === 0) {
+        hint = "Drag a box over the sensitive area first.";
+      } else if (state.files.length && state.tool.id === "sign" && !state.sigPlacement) {
+        hint = "Click on the page where the signature should go.";
+      }
+      setStatus(hint || (state.files.length ? "Ready — runs in your browser." : ""));
     }
   }
 
   function clearResult() {
     if (state.resultUrl) { URL.revokeObjectURL(state.resultUrl); state.resultUrl = null; }
+    state.resultUrls.forEach(function (u) { URL.revokeObjectURL(u); });
+    state.resultUrls = [];
     resultBox.replaceChildren();
     resultBox.hidden = true;
   }
 
-  function showResult(blob, filename, note) {
+  function showResult(blob, filename, noteText) {
+    showDownloads([{ blob: blob, filename: filename }], noteText);
+  }
+
+  /* downloads: [{blob, filename, label?}]; extra: optional node
+   * (report/preview) shown above the download links. */
+  function showDownloads(downloads, noteText, extra) {
     clearResult();
-    state.resultUrl = URL.createObjectURL(blob);
-    resultBox.appendChild(el("p", null, note));
-    var a = el("a", "plm-download", "Download " + filename);
-    a.href = state.resultUrl;
-    a.download = filename;
-    resultBox.appendChild(a);
+    resultBox.appendChild(el("p", null, noteText));
+    if (extra) resultBox.appendChild(extra);
+    var row = el("div", "plm-download-row");
+    downloads.forEach(function (d) {
+      var url = URL.createObjectURL(d.blob);
+      state.resultUrls.push(url);
+      if (!state.resultUrl) state.resultUrl = url;
+      var a = el("a", "plm-download", d.label || ("Download " + d.filename));
+      a.href = url;
+      a.download = d.filename;
+      row.appendChild(a);
+    });
+    resultBox.appendChild(row);
     resultBox.hidden = false;
+  }
+
+  /* ---------- slice 8b shared helpers (issue #110) ---------- */
+
+  var pdfjsPromise = null;
+  function loadPdfJs() {
+    if (!pdfjsPromise) {
+      pdfjsPromise = import("/static/vendor/pdf.min.mjs").then(function (pdfjs) {
+        pdfjs.GlobalWorkerOptions.workerSrc = "/static/vendor/pdf.worker.min.mjs";
+        return pdfjs;
+      });
+    }
+    return pdfjsPromise;
+  }
+
+  async function openPdfJs(entry) {
+    var pdfjs = await loadPdfJs();
+    return pdfjs.getDocument({
+      data: entry.bytes.slice(),
+      cMapUrl: "/static/vendor/cmaps/",
+      cMapPacked: true,
+      standardFontDataUrl: "/static/vendor/standard_fonts/",
+      isEvalSupported: false
+    }).promise;
+  }
+
+  /* Render one page to a canvas at the given scale (capped pixels). */
+  async function renderPageCanvas(pdf, pageNumber, scale, maxPixels) {
+    var page = await pdf.getPage(pageNumber);
+    var viewport = page.getViewport({ scale: scale });
+    var cap = maxPixels || 40000000;
+    var pixels = viewport.width * viewport.height;
+    if (pixels > cap) {
+      viewport = page.getViewport({ scale: scale * Math.sqrt(cap / pixels) });
+    }
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.ceil(viewport.width));
+    canvas.height = Math.max(1, Math.ceil(viewport.height));
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+    return { canvas: canvas, width: viewport.width / viewport.scale,
+      height: viewport.height / viewport.scale };
+  }
+
+  /* Text layer per page: [{lines:[{text,size}]}]. Lines grouped by
+   * vertical position; size from the text transform (for the basic
+   * Markdown heading guess). Scanned pages yield no lines. */
+  async function extractPages(entry, onPage) {
+    if (entry.pageCount > 500) {
+      throw plainError("This PDF has " + entry.pageCount + " pages. Text tools here handle " +
+        "at most 500 pages at a time — split it first, then extract each part.");
+    }
+    var pdf = await openPdfJs(entry);
+    try {
+      var pages = [];
+      for (var p = 1; p <= pdf.numPages; p++) {
+        var page = await pdf.getPage(p);
+        var content = await page.getTextContent();
+        var rows = [];
+        content.items.forEach(function (item) {
+          if (!item.str || !item.str.trim()) return;
+          var x = item.transform[4];
+          var y = item.transform[5];
+          var size = Math.hypot(item.transform[2], item.transform[3]) || item.height || 0;
+          var row = null;
+          for (var i = 0; i < rows.length; i++) {
+            if (Math.abs(rows[i].y - y) <= Math.max(2, size * 0.4)) { row = rows[i]; break; }
+          }
+          if (!row) { row = { y: y, parts: [], size: size }; rows.push(row); }
+          row.parts.push({ x: x, str: item.str });
+          row.size = Math.max(row.size, size);
+        });
+        rows.sort(function (a, b) { return b.y - a.y; });
+        var lines = rows.map(function (row) {
+          row.parts.sort(function (a, b) { return a.x - b.x; });
+          var text = "";
+          row.parts.forEach(function (part) {
+            if (text && !/\s$/.test(text) && !/^\s/.test(part.str)) text += " ";
+            text += part.str;
+          });
+          return { text: text.replace(/\s+/g, " ").trim(), size: row.size };
+        }).filter(function (l) { return l.text; });
+        pages.push({ lines: lines });
+        if (onPage) onPage(p, pdf.numPages);
+        await tick();
+      }
+      return pages;
+    } finally {
+      await pdf.destroy();
+    }
+  }
+
+  /* ---------- page stage (edit / sign / redact) ---------- */
+  var stageRenderToken = 0;
+
+  function stageEntry() {
+    return state.tool && state.tool.stage && state.files.length ? state.files[0] : null;
+  }
+
+  function renderStage() {
+    if (!state.tool || !state.tool.stage) return;
+    var entry = stageEntry();
+    pageEditor.replaceChildren();
+    if (!entry) {
+      pageEditor.appendChild(el("p", "plm-page-note",
+        "Pick a PDF above and its pages will appear here."));
+      return;
+    }
+    var bar = el("div", "plm-stage-bar");
+    bar.appendChild(miniButton("← Prev", "Previous page", state.stagePage <= 1, function () {
+      state.stagePage--; renderStage();
+    }));
+    bar.appendChild(el("span", "plm-stage-label",
+      "Page " + state.stagePage + " of " + entry.pageCount));
+    bar.appendChild(miniButton("Next →", "Next page",
+      state.stagePage >= entry.pageCount, function () {
+        state.stagePage++; renderStage();
+      }));
+    var jump = numberInput("plm-stage-jump", state.stagePage, 1, entry.pageCount, 1);
+    jump.setAttribute("aria-label", "Go to page");
+    jump.addEventListener("change", function () {
+      var v = Math.round(Core.clamp(parseFloat(jump.value), 1, entry.pageCount, state.stagePage));
+      state.stagePage = v;
+      renderStage();
+    });
+    bar.appendChild(jump);
+    pageEditor.appendChild(bar);
+
+    var stage = el("div", "plm-stage");
+    stage.id = "plm-stage";
+    var loading = el("p", "plm-page-note", "Rendering page…");
+    stage.appendChild(loading);
+    pageEditor.appendChild(stage);
+    renderStageList();
+
+    var token = ++stageRenderToken;
+    var pageNumber = state.stagePage;
+    (async function () {
+      var pdf = null;
+      try {
+        pdf = await openPdfJs(entry);
+        var rendered = await renderPageCanvas(pdf, pageNumber, 1.6, 12000000);
+        if (token !== stageRenderToken || !stage.isConnected) return;
+        rendered.canvas.className = "plm-stage-canvas";
+        var overlay = el("div", "plm-stage-overlay");
+        overlay.id = "plm-stage-overlay";
+        stage.replaceChildren(rendered.canvas, overlay);
+        drawOverlay(overlay);
+        attachStagePointer(stage, overlay);
+      } catch (err) {
+        if (token === stageRenderToken && stage.isConnected) {
+          stage.replaceChildren(el("p", "plm-page-note",
+            "This page could not be rendered. The file may be damaged or password-protected."));
+        }
+      } finally {
+        if (pdf) await pdf.destroy();
+      }
+    })();
+  }
+
+  function overlayBox(className, mark) {
+    var box = el("div", className);
+    box.style.left = (mark.x * 100) + "%";
+    box.style.top = (mark.y * 100) + "%";
+    box.style.width = (mark.w * 100) + "%";
+    box.style.height = (mark.h * 100) + "%";
+    return box;
+  }
+
+  function drawOverlay(overlay) {
+    overlay = overlay || document.getElementById("plm-stage-overlay");
+    if (!overlay) return;
+    overlay.replaceChildren();
+    var page = state.stagePage;
+    if (state.tool.id === "redact") {
+      (state.marks[page] || []).forEach(function (mark) {
+        overlay.appendChild(overlayBox("plm-mark-redact", mark));
+      });
+    } else if (state.tool.id === "edit") {
+      state.annotations.forEach(function (anno) {
+        if (anno.page !== page && anno.page !== 0) return;
+        if (anno.type === "text") {
+          var t = el("div", "plm-mark-text", anno.text);
+          t.style.left = (anno.x * 100) + "%";
+          t.style.top = (anno.y * 100) + "%";
+          t.style.color = anno.color;
+          t.style.fontSize = Math.max(10, anno.size) + "px";
+          overlay.appendChild(t);
+        } else if (anno.type === "draw") {
+          var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("class", "plm-mark-draw");
+          svg.setAttribute("viewBox", "0 0 100 100");
+          svg.setAttribute("preserveAspectRatio", "none");
+          var line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+          line.setAttribute("points", anno.points.map(function (pt) {
+            return (pt.x * 100) + "," + (pt.y * 100);
+          }).join(" "));
+          line.setAttribute("fill", "none");
+          line.setAttribute("stroke", anno.color);
+          line.setAttribute("stroke-width", "0.6");
+          svg.appendChild(line);
+          overlay.appendChild(svg);
+        } else if (anno.type === "image") {
+          var stageAspect = overlay.clientHeight
+            ? overlay.clientWidth / overlay.clientHeight : 0.7;
+          var imgBox = overlayBox("plm-mark-image",
+            { x: anno.x, y: anno.y, w: anno.w, h: anno.h * stageAspect });
+          imgBox.appendChild(el("span", null, "image"));
+          overlay.appendChild(imgBox);
+        } else {
+          var box = overlayBox(
+            anno.type === "highlight" ? "plm-mark-highlight" : "plm-mark-rect", anno);
+          if (anno.type === "rect") box.style.borderColor = anno.color;
+          if (anno.type === "highlight") box.style.background = anno.color + "59";
+          overlay.appendChild(box);
+        }
+      });
+    } else if (state.tool.id === "sign" && state.sigPlacement &&
+        (state.sigPlacement.page === page || state.sigPlacement.page === 0)) {
+      var widthPct = optNum("opt-sig-width", 32, 8, 90);
+      var sigAspect = overlay.clientHeight
+        ? overlay.clientWidth / overlay.clientHeight : 0.7;
+      var sig = overlayBox("plm-mark-sig",
+        { x: state.sigPlacement.x, y: state.sigPlacement.y, w: widthPct / 100,
+          h: (widthPct / 100) * (200 / 640) * sigAspect });
+      sig.appendChild(el("span", null, "signature here"));
+      overlay.appendChild(sig);
+    }
+  }
+
+  function renderStageList() {
+    var old = document.getElementById("plm-stage-list");
+    if (old) old.remove();
+    if (!state.tool || !state.tool.stage || !state.files.length) return;
+    var list = el("div", "plm-stage-list");
+    list.id = "plm-stage-list";
+    if (state.tool.id === "edit") {
+      if (!state.annotations.length) {
+        list.appendChild(el("p", "plm-page-note", "Nothing added yet."));
+      }
+      state.annotations.forEach(function (anno, index) {
+        var row = el("div", "plm-file");
+        row.appendChild(el("span", "plm-file-name",
+          anno.type + (anno.text ? ": " + anno.text : "")));
+        row.appendChild(el("span", "plm-file-meta",
+          anno.page === 0 ? "every page" : "page " + anno.page));
+        var actions = el("span", "plm-file-actions");
+        actions.appendChild(miniButton("Remove", "Remove this item", false, function () {
+          state.annotations.splice(index, 1);
+          renderStage();
+          updateRunState();
+        }));
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+    } else if (state.tool.id === "redact") {
+      var pages = Core.redactedPages(state.marks);
+      if (!pages.length) {
+        list.appendChild(el("p", "plm-page-note", "No redaction boxes yet."));
+      }
+      pages.forEach(function (p) {
+        var row = el("div", "plm-file");
+        row.appendChild(el("span", "plm-file-name",
+          "Page " + p + ": " + state.marks[p].length + " box(es) — will be flattened"));
+        var actions = el("span", "plm-file-actions");
+        actions.appendChild(miniButton("Clear page", "Clear boxes on page " + p, false, function () {
+          delete state.marks[p];
+          renderStage();
+          updateRunState();
+        }));
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+    } else if (state.tool.id === "sign") {
+      list.appendChild(el("p", "plm-page-note", state.sigPlacement
+        ? "Signature will be placed on " +
+          (state.sigPlacement.page === 0 ? "every page" : "page " + state.sigPlacement.page) +
+          ". Click again to move it."
+        : "Click on the page where the signature should go."));
+    }
+    pageEditor.appendChild(list);
+  }
+
+  function attachStagePointer(stage, overlay) {
+    var drag = null;
+    function normPoint(e) {
+      var rect = overlay.getBoundingClientRect();
+      return {
+        x: Core.clamp((e.clientX - rect.left) / rect.width, 0, 1, 0),
+        y: Core.clamp((e.clientY - rect.top) / rect.height, 0, 1, 0)
+      };
+    }
+    overlay.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      overlay.setPointerCapture(e.pointerId);
+      var pt = normPoint(e);
+      drag = { start: pt, points: [pt], preview: null };
+    });
+    overlay.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      var pt = normPoint(e);
+      drag.points.push(pt);
+      var toolId = state.tool.id;
+      var annoType = toolId === "edit" ? opt("opt-anno-type") : null;
+      if (toolId === "redact" || annoType === "rect" || annoType === "highlight") {
+        var mark = Core.normalizeMark(drag.start.x, drag.start.y, pt.x, pt.y);
+        if (drag.preview) drag.preview.remove();
+        drag.preview = null;
+        if (mark) {
+          drag.preview = overlayBox(
+            toolId === "redact" ? "plm-mark-redact" :
+            annoType === "highlight" ? "plm-mark-highlight" : "plm-mark-rect", mark);
+          overlay.appendChild(drag.preview);
+        }
+      }
+    });
+    overlay.addEventListener("pointerup", function (e) {
+      if (!drag) return;
+      var start = drag.start;
+      var points = drag.points;
+      var end = normPoint(e);
+      drag = null;
+      finishStageGesture(start, end, points);
+    });
+    overlay.addEventListener("pointercancel", function () { drag = null; drawOverlay(overlay); });
+  }
+
+  async function finishStageGesture(start, end, points) {
+    var page = state.stagePage;
+    var gestureTool = state.tool;
+    var gestureFile = state.files[0];
+    // Async work below (text probe, image decode) must not land
+    // on a different file/tool than the one gestured on.
+    function gestureStillValid() {
+      return state.tool === gestureTool && state.files[0] === gestureFile;
+    }
+    if (state.tool.id === "redact") {
+      var mark = Core.normalizeMark(start.x, start.y, end.x, end.y);
+      if (!mark) { drawOverlay(); return; }
+      if (!state.marks[page]) state.marks[page] = [];
+      state.marks[page].push(mark);
+      renderStage();
+      updateRunState();
+      return;
+    }
+    if (state.tool.id === "sign") {
+      var allPages = document.getElementById("opt-sig-all").checked;
+      state.sigPlacement = { page: allPages ? 0 : page, x: start.x, y: start.y };
+      renderStage();
+      updateRunState();
+      return;
+    }
+    if (state.tool.id !== "edit") return;
+    if (state.annotations.length >= 200) {
+      showError("That is 200 added items already. Save this PDF, then edit the result if you need more.");
+      return;
+    }
+    var type = opt("opt-anno-type");
+    var color = opt("opt-anno-color") || "#d9483b";
+    var size = optNum("opt-anno-size", 16, 6, 72);
+    var annoPage = document.getElementById("opt-anno-all").checked ? 0 : page;
+    if (type === "text") {
+      var text = opt("opt-anno-text").trim();
+      if (!text) { showError("Type the text to add first, then click on the page."); return; }
+      try {
+        var probe = await (await PDFLib.PDFDocument.create())
+          .embedFont(PDFLib.StandardFonts.Helvetica);
+        probe.encodeText(text);
+      } catch (err) {
+        showError("That text has characters this tool cannot stamp yet — plain letters, numbers, and punctuation work.");
+        return;
+      }
+      if (!gestureStillValid()) return;
+      state.annotations.push({ page: annoPage, type: "text", text: text,
+        x: start.x, y: start.y, color: color, size: size });
+    } else if (type === "rect" || type === "highlight") {
+      var rect = Core.normalizeMark(start.x, start.y, end.x, end.y);
+      if (!rect) { drawOverlay(); return; }
+      state.annotations.push({ page: annoPage, type: type, x: rect.x, y: rect.y,
+        w: rect.w, h: rect.h, color: color, size: size });
+    } else if (type === "draw") {
+      if (points.length < 2) { drawOverlay(); return; }
+      var stride = Math.max(1, Math.ceil(points.length / 400));
+      var thinned = points.filter(function (_, i) { return i % stride === 0 || i === points.length - 1; });
+      state.annotations.push({ page: annoPage, type: "draw", points: thinned,
+        color: color, size: Math.max(1, size / 8) });
+    } else if (type === "image") {
+      var fileInput = document.getElementById("opt-anno-image");
+      var file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) { showError("Choose the image to place first, then click on the page."); return; }
+      var normalized;
+      try {
+        normalized = await normalizeImageFile(file, "placed");
+      } catch (err) {
+        showError(err.plain ? err.message : "That image could not be read.");
+        return;
+      }
+      if (!gestureStillValid()) return;
+      var ratio = normalized.height / normalized.width;
+      var w = optNum("opt-anno-imgw", 30, 5, 100) / 100;
+      state.annotations.push({ page: annoPage, type: "image", x: start.x, y: start.y,
+        w: w, h: w * ratio, bytes: normalized.bytes, imageType: normalized.type,
+        color: color, size: size });
+    }
+    showError("");
+    renderStage();
+    updateRunState();
+  }
+
+  /* ---------- signature pad / typed / uploaded ---------- */
+  var sigPad = null; // {canvas, dirty}
+
+  function buildSignaturePad(host) {
+    host.replaceChildren();
+    host.appendChild(el("p", "plm-page-note",
+      "Draw your signature in this box (finger, mouse, or stylus):"));
+    var canvas = document.createElement("canvas");
+    canvas.id = "plm-sig-pad";
+    canvas.className = "plm-sig-pad";
+    canvas.width = 640;
+    canvas.height = 200;
+    host.appendChild(canvas);
+    var ctx = canvas.getContext("2d");
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#1a1a2e";
+    sigPad = { canvas: canvas, dirty: false };
+    var drawing = false;
+    var last = null;
+    function pos(e) {
+      var rect = canvas.getBoundingClientRect();
+      return { x: (e.clientX - rect.left) * canvas.width / rect.width,
+        y: (e.clientY - rect.top) * canvas.height / rect.height };
+    }
+    canvas.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      drawing = true;
+      last = pos(e);
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!drawing) return;
+      var pt = pos(e);
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+      last = pt;
+      sigPad.dirty = true;
+    });
+    ["pointerup", "pointercancel"].forEach(function (type) {
+      canvas.addEventListener(type, function () { drawing = false; });
+    });
+    var clear = miniButton("Clear signature", "Clear the drawn signature", false, function () {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      sigPad.dirty = false;
+    });
+    host.appendChild(clear);
+  }
+
+  /* Decode an uploaded image honouring EXIF orientation and
+   * re-encode it, so EXIF (GPS/device) never rides into the
+   * output PDF and rotated phone photos are not sideways.
+   * Same caps as the 8a image intake. Throws plain errors. */
+  async function normalizeImageFile(file, what) {
+    if (file.size > Core.MAX_FILE_BYTES) {
+      throw plainError("That " + what + " image is over 50 MB. Use a smaller image.");
+    }
+    var raw = new Uint8Array(await file.arrayBuffer());
+    var isPng = raw[0] === 0x89 && raw[1] === 0x50;
+    var isJpg = raw[0] === 0xff && raw[1] === 0xd8;
+    if (!isPng && !isJpg) throw plainError("That " + what + " image is not a JPG or PNG.");
+    var bitmap;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch (e) {
+      throw plainError("That " + what + " image could not be read. It may be damaged.");
+    }
+    if (bitmap.width > 12000 || bitmap.height > 12000 ||
+        bitmap.width * bitmap.height > 80000000) {
+      bitmap.close();
+      throw plainError("That " + what + " image is extremely large. Resize it smaller, then try again.");
+    }
+    var canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    var dims = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    var blob = await new Promise(function (resolve) {
+      canvas.toBlob(resolve, isPng ? "image/png" : "image/jpeg", 0.92);
+    });
+    if (!blob) throw plainError("That " + what + " image could not be prepared.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()),
+      type: isPng ? "png" : "jpg", width: dims.width, height: dims.height };
+  }
+
+  /* Signature image bytes from the chosen mode. Throws plain errors. */
+  async function signatureImage() {
+    var mode = opt("opt-sig-mode");
+    if (mode === "upload") {
+      var fileInput = document.getElementById("opt-sig-file");
+      var file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) throw plainError("Choose a signature image first (JPG or PNG).");
+      return normalizeImageFile(file, "signature");
+    }
+    var canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 200;
+    var ctx = canvas.getContext("2d");
+    if (mode === "type") {
+      var name = opt("opt-sig-name").trim();
+      if (!name) throw plainError("Type your name for the typed signature first.");
+      ctx.fillStyle = "#1a1a2e";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      var fontSize = 72;
+      ctx.font = "italic " + fontSize + "px 'Segoe Script','Brush Script MT','Apple Chancery',cursive";
+      while (ctx.measureText(name).width > canvas.width - 40 && fontSize > 20) {
+        fontSize -= 4;
+        ctx.font = "italic " + fontSize + "px 'Segoe Script','Brush Script MT','Apple Chancery',cursive";
+      }
+      ctx.fillText(name, canvas.width / 2, canvas.height / 2);
+    } else {
+      if (!sigPad || !sigPad.dirty) {
+        throw plainError("Draw your signature in the box first.");
+      }
+      ctx.drawImage(sigPad.canvas, 0, 0);
+    }
+    var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
+    if (!blob) throw plainError("The signature could not be prepared. Try drawing it again.");
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), type: "png",
+      width: canvas.width, height: canvas.height };
+  }
+
+  /* ---------- scan: camera capture ---------- */
+  var cameraGeneration = 0;
+  function stopCamera() {
+    cameraGeneration++;
+    if (state.cameraStream) {
+      state.cameraStream.getTracks().forEach(function (t) { t.stop(); });
+      state.cameraStream = null;
+    }
+  }
+
+  function buildScanControls(host) {
+    host.replaceChildren();
+    var row = el("div", "plm-download-row");
+    var startBtn = el("button", "plm-mini", "Turn on camera");
+    startBtn.type = "button";
+    startBtn.id = "plm-camera-start";
+    var captureBtn = el("button", "plm-mini", "Capture page");
+    captureBtn.type = "button";
+    captureBtn.id = "plm-camera-capture";
+    captureBtn.disabled = true;
+    var stopBtn = el("button", "plm-mini", "Turn off camera");
+    stopBtn.type = "button";
+    stopBtn.disabled = true;
+    row.appendChild(startBtn);
+    row.appendChild(captureBtn);
+    row.appendChild(stopBtn);
+    host.appendChild(row);
+    var video = document.createElement("video");
+    video.id = "plm-camera-video";
+    video.className = "plm-camera-video";
+    video.setAttribute("playsinline", "");
+    video.muted = true;
+    video.hidden = true;
+    host.appendChild(video);
+
+    startBtn.addEventListener("click", async function () {
+      showError("");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError("This browser does not offer camera access here. You can still add photos or images above.");
+        return;
+      }
+      startBtn.disabled = true;
+      var generation = ++cameraGeneration;
+      try {
+        var stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" }, audio: false
+        });
+        // Tool switched/closed (or camera stopped) while the
+        // permission prompt was up: never leave a live stream
+        // with no visible stop button.
+        if (generation !== cameraGeneration || !state.tool ||
+            state.tool.id !== "scan" || !video.isConnected) {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          return;
+        }
+        state.cameraStream = stream;
+        video.srcObject = state.cameraStream;
+        video.hidden = false;
+        await video.play();
+        captureBtn.disabled = false;
+        stopBtn.disabled = false;
+        setStatus("Camera on — frame the page, then Capture page. Video stays on your device.");
+      } catch (err) {
+        stopCamera();
+        startBtn.disabled = false;
+        var name = String(err && err.name || "");
+        showError(name === "NotAllowedError" || name === "SecurityError"
+          ? "Camera permission was denied, so scanning by camera cannot start. Allow camera access in your browser settings, or add photos/images above instead."
+          : "The camera could not be started on this device. You can still add photos or images above.");
+      }
+    });
+    captureBtn.addEventListener("click", async function () {
+      if (!state.cameraStream || !video.videoWidth) return;
+      var canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d").drawImage(video, 0, 0);
+      var blob = await new Promise(function (resolve) {
+        canvas.toBlob(resolve, "image/jpeg", 0.9);
+      });
+      if (!blob) { showError("That capture failed. Try again."); return; }
+      if (state.files.length >= 100) {
+        showError("That is 100 pages already — run the tool, then scan more into another PDF.");
+        return;
+      }
+      var n = state.files.filter(function (f) { return f.captured; }).length + 1;
+      state.files.push({
+        name: "scan-page-" + n + ".jpg", size: blob.size, kind: "image",
+        bytes: new Uint8Array(await blob.arrayBuffer()), imageType: "jpg",
+        width: canvas.width, height: canvas.height, captured: true
+      });
+      renderFiles();
+      setStatus("Captured page " + n + ". Capture more, or run the tool.");
+    });
+    stopBtn.addEventListener("click", function () {
+      stopCamera();
+      video.srcObject = null;
+      video.hidden = true;
+      captureBtn.disabled = true;
+      stopBtn.disabled = true;
+      startBtn.disabled = false;
+      setStatus("");
+    });
+  }
+
+  /* ---------- forms + metadata preparation ---------- */
+  function formFieldKind(field) {
+    if (field instanceof PDFLib.PDFTextField) return "text";
+    if (field instanceof PDFLib.PDFCheckBox) return "checkbox";
+    if (field instanceof PDFLib.PDFRadioGroup) return "radio";
+    if (field instanceof PDFLib.PDFDropdown) return "dropdown";
+    if (field instanceof PDFLib.PDFOptionList) return "optionlist";
+    if (field instanceof PDFLib.PDFButton) return "button";
+    if (field instanceof PDFLib.PDFSignature) return "signature";
+    return "unknown";
+  }
+
+  async function prepareTool() {
+    var dyn = document.getElementById("plm-dynamic");
+    if (!dyn || !state.tool) return;
+    if (state.tool.id === "sign") {
+      if (!document.getElementById("plm-sig-pad")) buildSignaturePad(dyn);
+      return;
+    }
+    if (state.tool.id === "scan") {
+      if (!document.getElementById("plm-camera-start")) buildScanControls(dyn);
+      return;
+    }
+    if (!state.files.length) { dyn.replaceChildren(); return; }
+    var entry = state.files[0];
+    var key = state.tool.id + ":" + entry.name + ":" + entry.size;
+    if (state.preparedKey === key) return;
+    state.preparedKey = key;
+    dyn.replaceChildren(el("p", "plm-page-note", "Reading the PDF…"));
+    try {
+      var doc = await loadDoc(entry);
+      if (state.preparedKey !== key) return;
+      if (state.tool.id === "forms") buildFormFields(dyn, doc);
+      else if (state.tool.id === "metadata") buildMetadataFields(dyn, doc, entry);
+    } catch (err) {
+      dyn.replaceChildren(el("p", "plm-page-note",
+        "This PDF could not be read. It may be damaged or password-protected."));
+    }
+  }
+
+  function buildFormFields(host, doc) {
+    host.replaceChildren();
+    var fields = [];
+    try { fields = doc.getForm().getFields(); } catch (e) { fields = []; }
+    if (!fields.length) {
+      host.appendChild(el("p", "plm-note-text",
+        "This PDF has no fillable form fields, so there is nothing to fill. " +
+        "To write on it anyway, use Edit PDF or Sign PDF."));
+      return;
+    }
+    host.appendChild(el("p", "plm-page-note",
+      fields.length + " fillable field(s) found. Type your answers, then run the tool." +
+      (fields.length > 200 ? " Showing the first 200 fields." : "")));
+    fields.slice(0, 200).forEach(function (pdfField, index) {
+      var kind = formFieldKind(pdfField);
+      var name = pdfField.getName();
+      var id = "plm-form-" + index;
+      var control;
+      if (kind === "text") {
+        var value = "";
+        try { value = pdfField.getText() || ""; } catch (e) { value = ""; }
+        if (pdfField.isMultiline && pdfField.isMultiline()) {
+          control = el("textarea");
+          control.rows = 3;
+          control.value = value;
+        } else {
+          control = textInput(id, "", value);
+        }
+        control.id = id;
+        control.dataset.fieldName = name;
+        control.dataset.fieldKind = kind;
+        host.appendChild(field(name, control));
+      } else if (kind === "checkbox") {
+        var wrap = checkInput(id, name, pdfField.isChecked());
+        var box = wrap.querySelector("input");
+        box.dataset.fieldName = name;
+        box.dataset.fieldKind = kind;
+        host.appendChild(wrap);
+      } else if (kind === "radio" || kind === "dropdown" || kind === "optionlist") {
+        var options = [];
+        try { options = pdfField.getOptions(); } catch (e) { options = []; }
+        var selected = "";
+        try {
+          selected = kind === "radio" ? (pdfField.getSelected() || "")
+            : ((pdfField.getSelected() || [])[0] || "");
+        } catch (e) { selected = ""; }
+        var pairs = [["", "(leave blank)"]].concat(options.map(function (o) { return [o, o]; }));
+        control = selectInput(id, pairs, selected);
+        control.dataset.fieldName = name;
+        control.dataset.fieldKind = kind;
+        host.appendChild(field(name, control));
+      } else {
+        host.appendChild(el("p", "plm-page-note",
+          name + " — a " + kind + " field; this tool leaves it unchanged."));
+      }
+    });
+  }
+
+  function buildMetadataFields(host, doc, entry) {
+    host.replaceChildren();
+    function safe(fn) { try { return fn() || ""; } catch (e) { return ""; } }
+    var created = safe(function () {
+      var d = doc.getCreationDate(); return d ? d.toLocaleString() : "";
+    });
+    var modified = safe(function () {
+      var d = doc.getModificationDate(); return d ? d.toLocaleString() : "";
+    });
+    host.appendChild(el("p", "plm-page-note",
+      entry.pageCount + " page(s)" +
+      (created ? " · created " + created : "") +
+      (modified ? " · modified " + modified : "") +
+      (safe(function () { return doc.getProducer(); })
+        ? " · producer " + doc.getProducer() : "")));
+    host.appendChild(field("Title", textInput("plm-meta-title", "",
+      safe(function () { return doc.getTitle(); }))));
+    host.appendChild(field("Author", textInput("plm-meta-author", "",
+      safe(function () { return doc.getAuthor(); }))));
+    host.appendChild(field("Subject", textInput("plm-meta-subject", "",
+      safe(function () { return doc.getSubject(); }))));
+    host.appendChild(field("Keywords (comma separated)", textInput("plm-meta-keywords", "",
+      safe(function () { return doc.getKeywords(); }))));
   }
 
   /* ---------- PDF operations (pdf-lib) ---------- */
@@ -732,6 +1655,322 @@
         setProgress((i + 1) / pages.length);
       });
       await savePdf(doc, "-cropped", "Cropped " + pages.length + " page(s).");
+    },
+    "edit": async function () {
+      var entry = state.files[0];
+      if (!state.annotations.length) throw plainError("Add something on the page first.");
+      var doc = await loadDoc(entry);
+      var font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+      var total = doc.getPageCount();
+      for (var i = 0; i < state.annotations.length; i++) {
+        var anno = state.annotations[i];
+        var rgb = Core.hexToRgb(anno.color);
+        var color = PDFLib.rgb(rgb.r, rgb.g, rgb.b);
+        var image = null;
+        if (anno.type === "image") {
+          image = anno.imageType === "png"
+            ? await doc.embedPng(anno.bytes) : await doc.embedJpg(anno.bytes);
+        }
+        var pages = anno.page === 0
+          ? doc.getPages().map(function (_, idx) { return idx + 1; })
+          : [anno.page];
+        pages.forEach(function (p) {
+          var page = doc.getPage(p - 1);
+          var box = page.getCropBox();
+          var rotation = page.getRotation().angle || 0;
+          var visual = Core.visualSize(box, rotation);
+          if (anno.type === "text") {
+            var baselineY = anno.y + (anno.size * 0.85) / visual.height;
+            var pt = Core.normToPdf(anno.x, baselineY, box, rotation);
+            page.drawText(anno.text, { x: pt.x, y: pt.y, size: anno.size,
+              font: font, color: color, rotate: PDFLib.degrees(rotation) });
+          } else if (anno.type === "rect" || anno.type === "highlight") {
+            var anchor = Core.normToPdf(anno.x, anno.y + anno.h, box, rotation);
+            var opts = { x: anchor.x, y: anchor.y,
+              width: anno.w * visual.width, height: anno.h * visual.height,
+              rotate: PDFLib.degrees(rotation) };
+            if (anno.type === "highlight") {
+              opts.color = color;
+              opts.opacity = 0.35;
+            } else {
+              opts.borderColor = color;
+              opts.borderWidth = Math.max(1, anno.size / 8);
+            }
+            page.drawRectangle(opts);
+          } else if (anno.type === "draw") {
+            for (var s = 1; s < anno.points.length; s++) {
+              var a = Core.normToPdf(anno.points[s - 1].x, anno.points[s - 1].y, box, rotation);
+              var b = Core.normToPdf(anno.points[s].x, anno.points[s].y, box, rotation);
+              page.drawLine({ start: a, end: b, thickness: anno.size,
+                color: color, opacity: 0.95 });
+            }
+          } else if (anno.type === "image" && image) {
+            var wPts = anno.w * visual.width;
+            var hPts = wPts * (anno.h / anno.w);
+            var imgAnchor = Core.normToPdf(anno.x,
+              anno.y + hPts / visual.height, box, rotation);
+            page.drawImage(image, { x: imgAnchor.x, y: imgAnchor.y,
+              width: wPts, height: hPts, rotate: PDFLib.degrees(rotation) });
+          }
+        });
+        setProgress((i + 1) / state.annotations.length);
+        await tick();
+      }
+      await savePdf(doc, "-edited",
+        "Saved with " + state.annotations.length + " added item(s) flattened into " +
+        total + " page(s).");
+    },
+    "sign": async function () {
+      var entry = state.files[0];
+      if (!state.sigPlacement) throw plainError("Click on the page where the signature should go.");
+      var sig = await signatureImage();
+      var caption = opt("opt-sig-caption").trim();
+      var doc = await loadDoc(entry);
+      var font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+      if (caption) {
+        try { font.encodeText(caption); } catch (e) {
+          throw plainError("The name/date line has characters this tool cannot stamp yet — plain letters, numbers, and punctuation work.");
+        }
+      }
+      var image = sig.type === "png"
+        ? await doc.embedPng(sig.bytes) : await doc.embedJpg(sig.bytes);
+      var widthPct = optNum("opt-sig-width", 32, 8, 90) / 100;
+      var pages = state.sigPlacement.page === 0
+        ? doc.getPages().map(function (_, idx) { return idx + 1; })
+        : [state.sigPlacement.page];
+      pages.forEach(function (p, idx) {
+        var page = doc.getPage(p - 1);
+        var box = page.getCropBox();
+        var rotation = page.getRotation().angle || 0;
+        var visual = Core.visualSize(box, rotation);
+        var wPts = widthPct * visual.width;
+        var hPts = wPts * sig.height / sig.width;
+        var anchor = Core.normToPdf(state.sigPlacement.x,
+          state.sigPlacement.y + hPts / visual.height, box, rotation);
+        page.drawImage(image, { x: anchor.x, y: anchor.y, width: wPts,
+          height: hPts, rotate: PDFLib.degrees(rotation) });
+        if (caption) {
+          var capY = state.sigPlacement.y + (hPts + 14) / visual.height;
+          var capPt = Core.normToPdf(state.sigPlacement.x, capY, box, rotation);
+          page.drawText(caption, { x: capPt.x, y: capPt.y, size: 10, font: font,
+            color: PDFLib.rgb(0.15, 0.15, 0.2), rotate: PDFLib.degrees(rotation) });
+        }
+        setProgress((idx + 1) / pages.length);
+      });
+      await savePdf(doc, "-signed",
+        "Signature placed on " + pages.length + " page(s). Remember: this is a visual " +
+        "e-signature image, not a cryptographic digital signature.");
+    },
+    "redact": async function () {
+      var entry = state.files[0];
+      var affected = Core.redactedPages(state.marks);
+      if (!affected.length) throw plainError("Drag a box over the sensitive area first.");
+      if (affected.length > 100) {
+        throw plainError("That is " + affected.length + " pages to flatten. Redact at most " +
+          "100 marked pages at a time so your browser does not run out of memory.");
+      }
+      var affectedSet = {};
+      affected.forEach(function (p) { affectedSet[p] = true; });
+      var src = await loadDoc(entry);
+      // Fresh document: original metadata (title included — it can
+      // itself be sensitive), outlines, and attachments do not
+      // carry into the redacted output.
+      var out = await PDFLib.PDFDocument.create();
+      var pdf = await openPdfJs(entry);
+      try {
+        for (var p = 1; p <= entry.pageCount; p++) {
+          if (!affectedSet[p]) {
+            var copied = await out.copyPages(src, [p - 1]);
+            out.addPage(copied[0]);
+          } else {
+            // Flatten: render the page, paint solid black over the
+            // marked areas, embed only the picture. The covered
+            // text is not in the output at all.
+            var rendered = await renderPageCanvas(pdf, p, 2, 25000000);
+            var ctx = rendered.canvas.getContext("2d");
+            ctx.fillStyle = "#000000";
+            state.marks[p].forEach(function (mark) {
+              ctx.fillRect(mark.x * rendered.canvas.width,
+                mark.y * rendered.canvas.height,
+                mark.w * rendered.canvas.width,
+                mark.h * rendered.canvas.height);
+            });
+            var blob = await new Promise(function (resolve) {
+              rendered.canvas.toBlob(resolve, "image/jpeg", 0.92);
+            });
+            if (!blob) throw plainError("Page " + p + " could not be flattened for redaction.");
+            var img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+            var page = out.addPage([rendered.width, rendered.height]);
+            page.drawImage(img, { x: 0, y: 0, width: rendered.width, height: rendered.height });
+          }
+          setProgress(p / entry.pageCount);
+          setStatus("Redacting page " + p + " of " + entry.pageCount + "…");
+          await tick();
+        }
+      } finally {
+        await pdf.destroy();
+      }
+      await savePdf(out, "-redacted",
+        "Redacted " + affected.length + " page(s) by flattening them to images — covered " +
+        "text is removed, and those pages no longer have selectable text. " +
+        "Please open the result and check it before sharing.");
+    },
+    "forms": async function () {
+      var entry = state.files[0];
+      var doc = await loadDoc(entry);
+      var form = doc.getForm();
+      var fields = form.getFields();
+      if (!fields.length) {
+        throw plainError("This PDF has no fillable form fields, so there is nothing to fill. " +
+          "Use Edit PDF or Sign PDF to write on it.");
+      }
+      var controls = optionsBox.querySelectorAll("[data-field-name]");
+      var filled = 0;
+      controls.forEach(function (control) {
+        var name = control.dataset.fieldName;
+        var kind = control.dataset.fieldKind;
+        try {
+          if (kind === "text") {
+            form.getTextField(name).setText(control.value);
+            filled++;
+          } else if (kind === "checkbox") {
+            var box = form.getCheckBox(name);
+            if (control.checked) box.check(); else box.uncheck();
+            filled++;
+          } else if (kind === "radio") {
+            if (control.value) form.getRadioGroup(name).select(control.value);
+            else form.getRadioGroup(name).clear();
+            filled++;
+          } else if (kind === "dropdown") {
+            if (control.value) form.getDropdown(name).select(control.value);
+            else form.getDropdown(name).clear();
+            filled++;
+          } else if (kind === "optionlist") {
+            if (control.value) form.getOptionList(name).select(control.value);
+            else form.getOptionList(name).clear();
+            filled++;
+          }
+        } catch (e) {
+          throw plainError("The field “" + name + "” would not accept that answer. " +
+            "Check it and try again.");
+        }
+      });
+      var flatten = document.getElementById("opt-flatten").checked;
+      if (flatten) {
+        try { form.flatten(); } catch (e) {
+          throw plainError("This form could not be flattened. Save without flattening instead.");
+        }
+      }
+      await savePdf(doc, "-filled",
+        "Filled " + filled + " field(s)" + (flatten ? " and flattened the form." : "."));
+    },
+    "compare": async function () {
+      if (state.files.length !== 2) throw plainError("Add exactly two PDFs to compare.");
+      setStatus("Reading the first PDF…");
+      var pagesA = await extractPages(state.files[0], function (p, t) {
+        setProgress(p / (t * 2));
+      });
+      setStatus("Reading the second PDF…");
+      var pagesB = await extractPages(state.files[1], function (p, t) {
+        setProgress(0.5 + p / (t * 2));
+      });
+      var linesA = pagesA.map(function (pg) { return pg.lines.map(function (l) { return l.text; }); });
+      var linesB = pagesB.map(function (pg) { return pg.lines.map(function (l) { return l.text; }); });
+      var hasText = linesA.concat(linesB).some(function (l) { return l.length; });
+      var result = Core.compareReport(state.files[0].name, state.files[1].name, linesA, linesB);
+      var report = result.report + "\n\nCompared in your browser — neither file was uploaded. " +
+        "Only the text layer is compared; scanned pages and picture/layout changes are not detected.\n";
+      var pre = el("pre", "plm-report", report);
+      var name = Core.outputFilename(state.files[0].name, "-compare-report", ".md");
+      showDownloads(
+        [{ blob: new Blob([report], { type: "text/markdown" }), filename: name }],
+        hasText
+          ? "Compared: " + result.added + " line(s) added, " + result.removed +
+            " removed, " + result.changedPages + " page(s) changed."
+          : "Neither PDF has a text layer (they may be scans), so there is no text to compare. " +
+            "OCR is a later slice.",
+        pre);
+    },
+    "extract-text": async function () {
+      var entry = state.files[0];
+      var pages = await extractPages(entry, function (p, t) { setProgress(p / t); });
+      var lineCount = pages.reduce(function (s, pg) { return s + pg.lines.length; }, 0);
+      if (!lineCount) {
+        throw plainError("This PDF has no text layer to extract — it is probably scanned images. " +
+          "OCR is planned as a later slice.");
+      }
+      var text = Core.textFromPages(pages);
+      var markdown = Core.markdownFromPages(pages);
+      var wrap = el("div", "plm-extract-wrap");
+      var area = el("textarea", "plm-extract");
+      area.readOnly = true;
+      area.rows = 12;
+      area.value = text;
+      area.setAttribute("aria-label", "Extracted text");
+      wrap.appendChild(area);
+      var copyBtn = el("button", "plm-mini", "Copy text");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", async function () {
+        try {
+          await navigator.clipboard.writeText(text);
+          setStatus("Copied to clipboard.");
+        } catch (e) {
+          area.select();
+          setStatus("Clipboard was blocked — the text is selected, copy it manually.");
+        }
+      });
+      wrap.appendChild(copyBtn);
+      showDownloads([
+        { blob: new Blob([text], { type: "text/plain" }),
+          filename: outputName("-text", ".txt") },
+        { blob: new Blob([markdown], { type: "text/markdown" }),
+          filename: outputName("-text", ".md"),
+          label: "Download Markdown (basic headings)" }
+      ], "Extracted " + lineCount + " line(s) from " + pages.length +
+        " page(s). Markdown headings are a basic size-based guess.", wrap);
+    },
+    "metadata": async function () {
+      var entry = state.files[0];
+      var doc = await loadDoc(entry);
+      doc.setTitle(opt("plm-meta-title"));
+      doc.setAuthor(opt("plm-meta-author"));
+      doc.setSubject(opt("plm-meta-subject"));
+      doc.setKeywords(Core.parseKeywords(opt("plm-meta-keywords")));
+      doc.setModificationDate(new Date());
+      // Remove any XMP metadata stream so old title/author values
+      // cannot linger where readers look first.
+      try { doc.catalog.delete(PDFLib.PDFName.of("Metadata")); } catch (e) { /* none */ }
+      await savePdf(doc, "-metadata", "Metadata saved.");
+    },
+    "scan": async function () {
+      var out = await PDFLib.PDFDocument.create();
+      var size = opt("opt-size");
+      var margin = optNum("opt-margin", 10, 0, 50) * 2.83465;
+      for (var i = 0; i < state.files.length; i++) {
+        var entry = state.files[i];
+        var image = entry.imageType === "png"
+          ? await out.embedPng(entry.bytes) : await out.embedJpg(entry.bytes);
+        var layout = Core.imagePageLayout(image.width, image.height, size, "auto", margin);
+        var page = out.addPage([layout.pageWidth, layout.pageHeight]);
+        page.drawImage(image, { x: layout.x, y: layout.y, width: layout.width, height: layout.height });
+        setProgress((i + 1) / state.files.length);
+        await tick();
+      }
+      await savePdf(out, "-scanned",
+        "Created a " + state.files.length + "-page PDF from your scans/photos.");
+    },
+    "copy-pages": async function () {
+      var entry = state.files[0];
+      var selected = selectedPages(entry.pageCount, true);
+      var sequence = Core.copyPageSequence(entry.pageCount, selected, opt("opt-copy-mode"));
+      if (sequence.length > Core.MAX_PAGES) {
+        throw plainError("That would make " + sequence.length + " pages — over the " +
+          "2,000-page in-browser limit.");
+      }
+      var out = await PDFLib.PDFDocument.create();
+      await copyPagesInto(out, entry, sequence, function (d, t) { setProgress(d / t); });
+      await savePdf(out, "-copied",
+        "Copied page(s) " + selected.join(", ") + " — now " + sequence.length + " pages.");
     }
   };
 
@@ -740,6 +1979,7 @@
     showError("");
     clearResult();
     state.running = true;
+    renderFiles();
     updateRunState();
     setProgress(0);
     setStatus("Working in your browser…");
@@ -763,6 +2003,7 @@
     } finally {
       state.running = false;
       setProgress(null);
+      renderFiles();
       updateRunState();
     }
   });

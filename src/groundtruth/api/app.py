@@ -536,10 +536,11 @@ def privacy() -> FileResponse:
 
 @app.get("/pdf-loves-me")
 def pdf_loves_me() -> FileResponse:
-    """PDF loves me tools (issue #108): merge/split/organize/rotate/
-    image-to-PDF/PDF-to-JPG/page-numbers/watermark/crop, all running
-    in the browser with vendored pdf-lib/PDF.js. Files picked there
-    never reach this server; the route only serves the static page."""
+    """PDF loves me tools (issues #108/#110): organize, edit, sign,
+    redact, forms, compare, extract, metadata, scan, and copy tools,
+    all running in the browser with vendored pdf-lib/PDF.js. Files
+    picked there never reach this server; the route only serves the
+    static page."""
     return FileResponse(STATIC_DIR / "pdf-loves-me.html", media_type="text/html")
 
 

@@ -132,8 +132,37 @@ manipulated into a shape the gates do not check.
   size; JPEG 2000/JBIG2 images may not render (optional WASM
   decoders not vendored). Organize shows the first 200 pages for
   reordering; all pages are still saved in order.
-- Edit/sign/protect/compress/Office/OCR/AI tools are later slices
-  (8b–8e) and are not claimed until they land with live proof.
+- Protect/compress/Office/OCR/AI tools are later slices (8c–8e)
+  and are not claimed until they land with live proof.
+
+## PDF loves me edit & sign tools (issue #110, slice 8b)
+
+- Edit adds flattened items on top of pages (text/image/shape/
+  highlight/freehand); it does not rewrite existing text, and
+  stamped text uses a built-in font (plain letters/numbers/
+  punctuation).
+- Sign stamps a signature picture (drawn/typed/uploaded) — a
+  visual e-signature, not a cryptographic digital signature: it
+  does not prove who signed or detect later changes. There is no
+  signature-request sending.
+- Redact flattens every marked page to an image with solid black
+  boxes, so covered text is removed rather than hidden; flattened
+  pages lose selectable/searchable text and links. Unmarked pages
+  keep their text. Users must still check the output — a box that
+  misses part of a secret does not redact it.
+- Forms fills AcroForm fields pdf-lib can read (text/checkbox/
+  radio/dropdown/option list, first 200 shown); signature/button
+  fields are left unchanged and said so. XFA forms have no
+  AcroForm fields to list, so they report no fillable fields.
+- Compare and extract use the text layer only: scanned/image PDFs
+  have nothing to compare or extract (OCR is slice 8d), layout and
+  picture changes are not detected, and Markdown headings are a
+  basic font-size guess with no table/column reconstruction.
+- Metadata edits write the Info dictionary and remove any XMP
+  metadata stream so old title/author values do not linger.
+- Scan needs a browser camera permission; without it, image
+  upload is the fallback. No automatic edge detection or
+  perspective correction yet.
 
 ## Ceilings (free tier, by design)
 

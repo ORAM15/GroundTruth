@@ -319,6 +319,162 @@
     return null;
   }
 
+  /* ---- slice 8b pure logic (issue #110) ---- */
+
+  /* "#rrggbb" -> {r,g,b} in 0..1, or fallback grey. */
+  function hexToRgb(hex) {
+    var m = String(hex || "").match(/^#([0-9a-f]{6})$/i);
+    if (!m) return { r: 0.2, g: 0.2, b: 0.2 };
+    var n = parseInt(m[1], 16);
+    return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+  }
+
+  /* Normalised mark (fractions of the displayed page, origin
+   * top-left) from two drag corners, clamped to the page. Null
+   * when the drag is too small to be a deliberate mark. */
+  function normalizeMark(x1, y1, x2, y2) {
+    var x = clamp(Math.min(x1, x2), 0, 1, 0);
+    var y = clamp(Math.min(y1, y2), 0, 1, 0);
+    var w = clamp(Math.max(x1, x2), 0, 1, 0) - x;
+    var h = clamp(Math.max(y1, y2), 0, 1, 0) - y;
+    if (w < 0.005 || h < 0.005) return null;
+    return { x: x, y: y, w: w, h: h };
+  }
+
+  /* Normalised top-left point -> PDF user-space point, honouring
+   * crop box and /Rotate (visual space, like the 8a stamps). */
+  function normToPdf(nx, ny, box, rotation) {
+    var visual = visualSize(box, rotation);
+    return visualToPdf(nx * visual.width, (1 - ny) * visual.height, box, rotation);
+  }
+
+  /* Line diff (LCS) for Compare: returns [{type:"same"|"add"|"del",
+   * text}] in document order. Bounded: falls back to a coarse
+   * whole-block replace when a page is huge, so the tab cannot
+   * hang on a pathological page. */
+  function diffLines(before, after) {
+    var a = before || [], b = after || [];
+    if (a.length * b.length > 400000) {
+      var out = [];
+      a.forEach(function (t) { out.push({ type: "del", text: t }); });
+      b.forEach(function (t) { out.push({ type: "add", text: t }); });
+      return out;
+    }
+    var dp = [];
+    for (var i = 0; i <= a.length; i++) dp.push(new Array(b.length + 1).fill(0));
+    for (i = a.length - 1; i >= 0; i--) {
+      for (var j = b.length - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    var result = [];
+    i = 0; j = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { result.push({ type: "same", text: a[i] }); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) { result.push({ type: "del", text: a[i] }); i++; }
+      else { result.push({ type: "add", text: b[j] }); j++; }
+    }
+    while (i < a.length) { result.push({ type: "del", text: a[i] }); i++; }
+    while (j < b.length) { result.push({ type: "add", text: b[j] }); j++; }
+    return result;
+  }
+
+  /* Plain-text/Markdown compare report. pagesA/pagesB are arrays of
+   * line arrays. Returns {report, added, removed, changedPages}. */
+  function compareReport(nameA, nameB, pagesA, pagesB) {
+    var lines = ["# Compare PDF report", "",
+      "- First file: " + nameA, "- Second file: " + nameB,
+      "- Pages: " + pagesA.length + " vs " + pagesB.length, ""];
+    var added = 0, removed = 0, changedPages = 0;
+    var total = Math.max(pagesA.length, pagesB.length);
+    for (var p = 0; p < total; p++) {
+      var diff = diffLines(pagesA[p] || [], pagesB[p] || []);
+      var changes = diff.filter(function (d) { return d.type !== "same"; });
+      if (!changes.length) {
+        lines.push("## Page " + (p + 1) + " — no text changes", "");
+        continue;
+      }
+      changedPages++;
+      lines.push("## Page " + (p + 1) + " — changed", "");
+      diff.forEach(function (d) {
+        if (d.type === "add") { added++; lines.push("+ " + d.text); }
+        else if (d.type === "del") { removed++; lines.push("- " + d.text); }
+      });
+      lines.push("");
+    }
+    lines.splice(5, 0, "- Lines added: " + added + ", lines removed: " + removed +
+      ", pages changed: " + changedPages + " of " + total);
+    return { report: lines.join("\n"), added: added, removed: removed,
+      changedPages: changedPages };
+  }
+
+  /* Extracted pages: [{lines:[{text,size}]}] -> plain text. */
+  function textFromPages(pages) {
+    return pages.map(function (page, i) {
+      var body = page.lines.map(function (l) { return l.text; }).join("\n");
+      return "--- Page " + (i + 1) + " ---\n" + body;
+    }).join("\n\n") + "\n";
+  }
+
+  /* Basic Markdown: lines set much larger than the page's typical
+   * line become headings. Honestly a heuristic — layout, tables,
+   * and columns are not reconstructed. */
+  function markdownFromPages(pages) {
+    var out = [];
+    pages.forEach(function (page, i) {
+      out.push("<!-- Page " + (i + 1) + " -->", "");
+      var sizes = page.lines.map(function (l) { return l.size || 0; })
+        .filter(function (s) { return s > 0; }).sort(function (a, b) { return a - b; });
+      var typical = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
+      page.lines.forEach(function (line) {
+        var text = line.text.trim();
+        if (!text) return;
+        if (typical && line.size >= typical * 1.6 && text.length <= 120) {
+          out.push("## " + text, "");
+        } else if (typical && line.size >= typical * 1.3 && text.length <= 120) {
+          out.push("### " + text, "");
+        } else {
+          out.push(text, "");
+        }
+      });
+    });
+    return out.join("\n");
+  }
+
+  /* Keywords field <-> list ("a, b" <-> ["a","b"]). */
+  function parseKeywords(text) {
+    return String(text || "").split(/[,;]/)
+      .map(function (k) { return k.trim(); })
+      .filter(function (k) { return k.length > 0; })
+      .slice(0, 50);
+  }
+
+  /* Copy-pages sequence (1-based): mode "after" inserts a copy of
+   * each selected page right after the original; "end" appends
+   * copies of the selected pages at the end, in order. */
+  function copyPageSequence(pageCount, selected, mode) {
+    var chosen = {};
+    selected.forEach(function (p) { chosen[p] = true; });
+    var seq = [];
+    for (var p = 1; p <= pageCount; p++) {
+      seq.push(p);
+      if (mode === "after" && chosen[p]) seq.push(p);
+    }
+    if (mode === "end") selected.forEach(function (p) { seq.push(p); });
+    return seq;
+  }
+
+  /* Redaction plan: marksByPage {pageNumber: [marks]} -> sorted
+   * affected page numbers (only pages with at least one mark get
+   * rasterized; the rest keep their selectable text). */
+  function redactedPages(marksByPage) {
+    return Object.keys(marksByPage || {})
+      .map(function (k) { return parseInt(k, 10); })
+      .filter(function (p) { return p >= 1 && (marksByPage[p] || []).length > 0; })
+      .sort(function (a, b) { return a - b; });
+  }
+
   var api = {
     MAX_FILE_BYTES: MAX_FILE_BYTES,
     MAX_TOTAL_BYTES: MAX_TOTAL_BYTES,
@@ -340,7 +496,17 @@
     imagePageLayout: imagePageLayout,
     crc32: crc32,
     zipStore: zipStore,
-    sizeGuardError: sizeGuardError
+    sizeGuardError: sizeGuardError,
+    hexToRgb: hexToRgb,
+    normalizeMark: normalizeMark,
+    normToPdf: normToPdf,
+    diffLines: diffLines,
+    compareReport: compareReport,
+    textFromPages: textFromPages,
+    markdownFromPages: markdownFromPages,
+    parseKeywords: parseKeywords,
+    copyPageSequence: copyPageSequence,
+    redactedPages: redactedPages
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

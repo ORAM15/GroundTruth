@@ -31,13 +31,15 @@ and a 5-user test with students/researchers (no real-user results
 yet) — marked pending in `docs/release/FINAL_VERIFICATION.md`,
 not claimed as done.
 
-**PDF loves me (issue #108, slice 8a):** `/pdf-loves-me` adds
-everyday PDF tools — merge, split/extract, remove, organize,
-rotate, image to PDF, PDF to JPG, page numbers, watermark, crop —
-running entirely in the visitor's browser with vendored open-source
-libraries (pdf-lib, PDF.js). Files picked there never upload to the
-server. Later slices (8b–8e: edit/sign, protect/compress, Office,
-OCR, AI) are planned and not claimed until they land.
+**PDF loves me (issues #108/#110, slices 8a–8b):** `/pdf-loves-me`
+adds everyday PDF tools — merge, split/extract, remove, organize,
+rotate, image to PDF, PDF to JPG, page numbers, watermark, crop,
+edit, sign, redact, fill forms, compare, extract text/Markdown,
+metadata, scan, copy pages — running entirely in the visitor's
+browser with vendored open-source libraries (pdf-lib, PDF.js).
+Files picked there never upload to the server. Later slices
+(8c–8e: protect/compress, Office, OCR, AI) are planned and not
+claimed until they land.
 
 The project is governed strictly by the following baseline documents:
 - `PRODUCT.md`: The definition of the product, user requirements, and scope.
